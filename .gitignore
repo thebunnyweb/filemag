@@ -2,3 +2,8 @@
 *.jsonl.local
 /recordings
 /.claude/
+
+# reports saved with the e key or filemag export (real paths)
+/filemag-*.md
+/filemag-*.jsonl
+/filemag-*.csv

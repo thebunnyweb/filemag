@@ -107,7 +107,7 @@ filemag is a personal, unpaid, open-source hobby project. That shapes every choi
 - **MIT licence**, all code public on GitHub, issues and PRs welcome.
 - **No telemetry, no accounts, no network code.** The app never phones home, not even for update checks.
 - **No paid services needed to build, sign or ship it.** Free GitHub Actions and a free Homebrew tap only.
-- **Credit, don't borrow.** README says "inspired by LuLu and macmon" with links; we don't use their names, logos or look in our branding.
+- **Stand on our own.** filemag is a niche tool with its own identity: no "inspired by" lines in the README or site, and no other project's names, logos or look in our branding.
 - **Personal time and personal machine only**, kept separate from any day job.
 
 (This is a project rule, not legal advice: for visa specifics, a quick check with an immigration attorney is the safe move.)

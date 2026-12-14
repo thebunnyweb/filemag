@@ -24,9 +24,6 @@ keeps a week of history you can question or export for an LLM.
 
 Website and guide: **[thebunnyweb.github.io/filemag](https://thebunnyweb.github.io/filemag/)**
 
-Inspired by [LuLu](https://objective-see.org/products/lulu.html) (watching what apps do) and
-[macmon](https://github.com/vladkens/macmon) (a beautiful terminal monitor), for the file system.
-
 ## Install
 
 You need macOS 13 or later.

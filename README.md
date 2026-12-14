@@ -22,6 +22,8 @@ keeps a week of history you can question or export for an LLM.
 - **Export:** `filemag export --since 2h --copy` gives a Markdown report that starts with a
   plain-English summary, ready to paste into an LLM. JSONL and CSV are there too.
 
+Website and guide: **[thebunnyweb.github.io/filemag](https://thebunnyweb.github.io/filemag/)**
+
 Inspired by [LuLu](https://objective-see.org/products/lulu.html) (watching what apps do) and
 [macmon](https://github.com/vladkens/macmon) (a beautiful terminal monitor), for the file system.
 

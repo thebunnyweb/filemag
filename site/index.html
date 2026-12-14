@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>filemag: see which app touches which file on your Mac</title>
+<meta name="description" content="A free, open-source terminal monitor for macOS that shows which app or AI agent reads, writes, creates, renames and deletes which files, flags sensitive ones, and exports reports for LLMs.">
+<meta property="og:title" content="filemag: see which app touches which file on your Mac">
+<meta property="og:description" content="Watch what Claude Code, Cursor, your browser or a stray script does to your files, live in the terminal. Free and open source.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0f1218">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="dot"></span>filemag</a>
+    <nav aria-label="Site">
+      <a href="guide.html">Guide</a>
+      <a href="https://github.com/thebunnyweb/filemag/releases">Releases</a>
+      <a href="https://github.com/thebunnyweb/filemag">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="hero">
+    <div class="wrap">
+      <p class="eyebrow">Free · open source · macOS terminal</p>
+      <h1>See which app touches <em>which file</em> on your Mac.</h1>
+      <p class="lede">Watch what Claude Code, Cursor, your browser or a stray script reads, writes,
+        creates, renames and deletes, as it happens. Sensitive files stand out, and a week of
+        history is ready to question or hand to an LLM.</p>
+      <div class="install">
+        <span class="p">$</span><code id="brew">brew install thebunnyweb/tap/filemag</code>
+        <button class="copy" type="button" data-copy="brew">Copy</button>
+      </div>
+      <p class="sub">macOS 13 or later · Apple silicon and Intel · MIT licence</p>
+
+      <div class="window">
+        <div class="bar"><i></i><i></i><i></i><span>filemag</span></div>
+        <img src="img/filemag.svg" width="960" height="602"
+             alt="filemag cycling through its screens: overview of top apps, the live trace of events, one app in detail, busiest folders, and sensitive accesses">
+      </div>
+      <p class="caption">Made-up demo data. Your own Mac looks busier.</p>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Like a network monitor, but for files.</h2>
+        <p>Inspired by LuLu (watching what apps do) and macmon (a beautiful terminal monitor).
+          filemag reads Apple's own Endpoint Security events, so nothing is sampled or guessed.</p>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <h3>Who did it</h3>
+          <p>Events are credited to the app you'd recognise, not <code>node</code> or
+            <code>zsh</code>: the nearest coding agent, else the app, else the command you typed.
+            Every event shows its chain: <code>Claude Code → zsh → git</code>.</p>
+        </div>
+        <div class="card">
+          <h3><span class="tag t-sens">SENSITIVE</span></h3>
+          <p>SSH and cloud keys, keychains, browser profiles, Mail, tokens and <code>.env</code>
+            files stand out in red. Not when their owner uses them: ssh reading its own keys is
+            fine.</p>
+        </div>
+        <div class="card">
+          <h3>Quiet by default</h3>
+          <p>Spotlight, Time Machine, library loads and each app's own data folder are hidden, so
+            what's left is what matters. Press <kbd>n</kbd> to see everything.</p>
+        </div>
+        <div class="card">
+          <h3>
+            <span class="tag t-read">READ</span><span class="tag t-write">WRITE</span><span class="tag t-new">NEW</span><span class="tag t-mv">MV</span><span class="tag t-del">DEL</span>
+          </h3>
+          <p>Top apps, per-app activity, hot folders and a live trace you can filter:
+            <code>claude op:write,del ~/projects</code>. Pause, scroll, drill in.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div>
+        <div class="section-head">
+          <h2>Know what your AI agent did.</h2>
+          <p>One command turns the last hours into a Markdown report that starts with a
+            plain-English summary. Paste it into any LLM, or a pull request.</p>
+        </div>
+        <pre class="cmd"><code>filemag export --app claude --since 2h --copy</code></pre>
+        <ul class="ticks">
+          <li><strong>Summary first:</strong> what changed, where, and anything sensitive.</li>
+          <li><strong>Your username stays out:</strong> home paths are written as <code>~/…</code>.</li>
+          <li><strong>JSONL and CSV</strong> too, for scripts and spreadsheets.</li>
+          <li>Or press <kbd>e</kbd> in the UI to export what's on screen.</li>
+        </ul>
+      </div>
+      <pre class="report" aria-label="Example report"><code><span class="h"># filemag report: file activity</span>
+
+<span class="c">last 2h · 316 events · 4 apps · 62 files</span>
+
+<span class="h">## Summary</span>
+
+- <span class="w">⚠ 4 sensitive accesses</span> by <span class="b">Claude Code</span>, <span class="b">python3.12</span>
+- <span class="b">Claude Code</span>: 243 events; read 17 files; changed 37
+  files (wrote 36, created 24, renamed 24, deleted 12),
+  mostly in `~/projects/weather-app/src/ui`; 3 sensitive.
+- <span class="b">Cursor</span>: 60 events; changed 8 files (wrote 24),
+  mostly in `~/projects/weather-app`.
+- <span class="b">python3.12</span>: 5 events; changed 1 file, mostly in
+  `~/Library/LaunchAgents`; 4 sensitive.
+
+<span class="h">## Sensitive</span>
+
+| app         | op   | path                          | what            |
+|-------------|------|-------------------------------|-----------------|
+| python3.12  | READ | `~/.ssh/id_ed25519`           | ssh keys        |
+| Claude Code | READ | `~/projects/weather-app/.env` | env file        |
+| Claude Code | READ | `~/.aws/credentials`          | aws credentials |
+
+<span class="h">## Changed files</span>
+<span class="c">…</span></code></pre>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div class="section-head">
+        <h2>A week of memory.</h2>
+        <p>The background recorder keeps history even while the UI is closed. Ask it questions
+          later, no sudo needed.</p>
+      </div>
+      <div>
+        <pre class="cmd"><code><span class="c"># busiest apps, folders and sensitive accesses</span>
+filemag top --since 1h
+
+<span class="c"># every app that touched your SSH keys this week</span>
+filemag who ~/.ssh --since 7d
+
+<span class="c"># everything one app touched</span>
+filemag app claude --since 2h</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Private by design.</h2>
+        <p>A tool that sees every file you open has to be boring about privacy. filemag is.</p>
+      </div>
+      <div class="privacy">
+        <div><h3>Nothing leaves your Mac</h3><p>No network code, no telemetry, no accounts, no update checks.</p></div>
+        <div><h3>Your history, your file</h3><p>A SQLite file in your Library folder, owned by you, kept 7 days. <code>--no-history</code> turns it off.</p></div>
+        <div><h3>Watch-only</h3><p>filemag never blocks or changes anything. It only reads Apple's event stream.</p></div>
+        <div><h3>Open source, MIT</h3><p>Every rule for noise, sensitivity and credit is in one readable file. A hobby project: free, no paid tier.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Two commands to start.</h2>
+        <p>Install, then set up the background recorder once. After that, plain
+          <code>filemag</code> works without sudo.</p>
+      </div>
+      <pre class="cmd" style="max-width:560px;margin:0 auto;text-align:left"><code>brew install thebunnyweb/tap/filemag
+sudo filemag install</code></pre>
+      <div class="buttons">
+        <a class="btn primary" href="guide.html">Read the guide</a>
+        <a class="btn" href="https://github.com/thebunnyweb/filemag">View on GitHub</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>filemag · MIT licence · a hobby project by <a href="https://github.com/thebunnyweb">thebunnyweb</a></span>
+    <span>Inspired by <a href="https://objective-see.org/products/lulu.html">LuLu</a> and <a href="https://github.com/vladkens/macmon">macmon</a></span>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

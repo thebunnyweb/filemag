@@ -7,3 +7,6 @@
 /filemag-*.md
 /filemag-*.jsonl
 /filemag-*.csv
+
+# GitHub Pages build output (scripts/build_site.sh)
+/_site/

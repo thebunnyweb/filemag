@@ -43,6 +43,10 @@ Users then get it with `brew upgrade filemag`.
    gh secret set TAP_DEPLOY_KEY -R thebunnyweb/filemag < ~/.ssh/filemag_tap
    ```
 
+4. **Website.** The filemag repo → Settings → Pages → Source: **GitHub Actions**. The `pages`
+   workflow then publishes `site/` to https://thebunnyweb.github.io/filemag/ whenever it changes
+   on `main` (build it locally with `scripts/build_site.sh`).
+
 Without the secret the release still happens; the `tap` job prints the formula to copy by hand.
 
 ## Each version

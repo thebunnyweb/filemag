@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide · filemag</title>
+<meta name="description" content="Install filemag, watch file activity on your Mac, set up the background recorder, ask the history and export reports for LLMs.">
+<meta name="theme-color" content="#0f1218">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="dot"></span>filemag</a>
+    <nav aria-label="Site">
+      <a href="guide.html" aria-current="page">Guide</a>
+      <a href="https://github.com/thebunnyweb/filemag/releases">Releases</a>
+      <a href="https://github.com/thebunnyweb/filemag">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap guide">
+  <nav class="toc" aria-label="On this page">
+    <p>On this page</p>
+    <ol>
+      <li><a href="#install">Install</a></li>
+      <li><a href="#try">Try it without root</a></li>
+      <li><a href="#watch">Watch your Mac</a></li>
+      <li><a href="#recorder">Background recorder</a></li>
+      <li><a href="#keys">Keys and filters</a></li>
+      <li><a href="#history">Ask the history</a></li>
+      <li><a href="#export">Export for an LLM</a></li>
+      <li><a href="#privacy">Privacy</a></li>
+      <li><a href="#signing">Full Disk Access and signing</a></li>
+      <li><a href="#uninstall">Uninstall</a></li>
+      <li><a href="#limits">Limits</a></li>
+      <li><a href="#trouble">Troubleshooting</a></li>
+    </ol>
+  </nav>
+
+  <article id="main">
+    <h1>Guide</h1>
+    <p class="intro">Everything filemag does, in the order you'll need it.</p>
+
+    <h2 id="install">Install</h2>
+    <p>You need macOS 13 (Ventura) or later, on Apple silicon or Intel.</p>
+    <pre class="cmd"><code>brew install thebunnyweb/tap/filemag</code></pre>
+    <p>That's one universal binary, built by GitHub Actions from the tagged source. To update:</p>
+    <pre class="cmd"><code>brew upgrade filemag</code></pre>
+    <p>If you use the <a href="#recorder">background recorder</a>, run <code>sudo filemag install</code>
+      again after each upgrade so it runs the new version.</p>
+    <h3>Build it yourself</h3>
+    <p>With <a href="https://rustup.rs">Rust</a> installed (<code>brew install rustup</code>):</p>
+    <pre class="cmd"><code>git clone https://github.com/thebunnyweb/filemag
+cd filemag
+cargo install --path .</code></pre>
+
+    <h2 id="try">Try it without root</h2>
+    <p>filemag can replay a recording instead of watching live. The repo ships a script that
+      makes a made-up one (a coding agent, an editor and a browser working on a demo project):</p>
+    <pre class="cmd"><code>python3 scripts/make_demo.py > demo.jsonl
+filemag --replay demo.jsonl --home /Users/you --speed 4</code></pre>
+    <p>Use <code>--record FILE</code> while watching live to save your own recording.</p>
+
+    <h2 id="watch">Watch your Mac</h2>
+    <p>filemag reads Apple's Endpoint Security events through <code>/usr/bin/eslogger</code>, which
+      needs root and Full Disk Access. There are two ways to give it that.</p>
+    <h3>Quick: sudo each time</h3>
+    <ol class="steps">
+      <li>Open System Settings → Privacy &amp; Security → Full Disk Access and switch on your
+        terminal app (Terminal, iTerm, Ghostty…). Quit and reopen it.</li>
+      <li>Run:
+        <pre class="cmd"><code>sudo filemag</code></pre></li>
+    </ol>
+    <p>History is saved while it runs. Press <kbd>q</kbd> to quit and print a summary.</p>
+    <h3>Better: the background recorder</h3>
+    <p>Install it once and <code>filemag</code> runs as you, without sudo, and history is kept even
+      while the UI is closed. See the next section.</p>
+    <h3>Without the UI</h3>
+    <table>
+      <tr><th>option</th><th>does</th></tr>
+      <tr><td><code>--plain</code></td><td>one line per event instead of the UI</td></tr>
+      <tr><td><code>--quiet</code></td><td>only a stats line and the summary</td></tr>
+      <tr><td><code>--for SECONDS</code></td><td>stop after this long</td></tr>
+      <tr><td><code>--all</code></td><td>show hidden noise too</td></tr>
+      <tr><td><code>--exact-writes</code></td><td>count a WRITE only when the file really changed (about twice the CPU)</td></tr>
+    </table>
+    <p><code>filemag --help</code> lists everything.</p>
+
+    <h2 id="recorder">Background recorder</h2>
+    <pre class="cmd"><code>sudo filemag install</code></pre>
+    <ol class="steps">
+      <li>It signs a root-owned copy of filemag and starts it as a LaunchDaemon.</li>
+      <li>System Settings opens at Full Disk Access with a Finder window showing
+        <code>filemagd</code>. Drag it into the list and switch it on. You only do this once;
+        it survives upgrades (<a href="#signing">how</a>).</li>
+      <li>Within 30 seconds the recorder starts. Check it:
+        <pre class="cmd"><code>filemag status</code></pre></li>
+      <li>Now run <code>filemag</code> as yourself. The header says <code>● live · recorder</code>.</li>
+    </ol>
+    <div class="note"><strong>Who can watch?</strong> The recorder streams events over
+      <code>/var/run/filemag.sock</code>, which only root and admin users can read.</div>
+    <p>To watch without the recorder even when it's running, use <code>sudo filemag --direct</code>.</p>
+
+    <h2 id="keys">Keys and filters</h2>
+    <table>
+      <tr><th>key</th><th>does</th></tr>
+      <tr><td><kbd>1</kbd>–<kbd>4</kbd>, <kbd>tab</kbd></td><td>overview · live trace · one app · folders</td></tr>
+      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>pick an app or folder, scroll the trace</td></tr>
+      <tr><td><kbd>⏎</kbd></td><td>open the picked app (overview), trace the picked folder (folders)</td></tr>
+      <tr><td><kbd>/</kbd></td><td>filter the trace (below)</td></tr>
+      <tr><td><kbd>s</kbd></td><td>only sensitive events</td></tr>
+      <tr><td><kbd>space</kbd></td><td>pause; events keep counting</td></tr>
+      <tr><td><kbd>n</kbd></td><td>show hidden noise</td></tr>
+      <tr><td><kbd>e</kbd></td><td>export what's on screen as Markdown (clipboard and a file)</td></tr>
+      <tr><td><kbd>?</kbd></td><td>help</td></tr>
+      <tr><td><kbd>q</kbd></td><td>quit and print a summary</td></tr>
+    </table>
+    <h3>Filter syntax</h3>
+    <p>Every term must match. Plain words match the app name, the process chain or the path.</p>
+    <table>
+      <tr><th>term</th><th>matches</th></tr>
+      <tr><td><code>claude</code></td><td>any part of the app, chain or path</td></tr>
+      <tr><td><code>~/projects/x</code></td><td>paths in that folder</td></tr>
+      <tr><td><code>app:"Google Chrome"</code></td><td>the app's name (any part of it)</td></tr>
+      <tr><td><code>op:write,del</code></td><td>these operations: <code>read</code> <code>write</code> <code>new</code> <code>mv</code> <code>del</code> <code>link</code> <code>list</code></td></tr>
+      <tr><td><code>is:sensitive</code></td><td>sensitive files only (same as <kbd>s</kbd>)</td></tr>
+    </table>
+    <pre class="cmd"><code>claude op:write,del ~/projects</code></pre>
+
+    <h2 id="history">Ask the history</h2>
+    <p>No sudo needed. <code>--since</code> takes <code>90s</code>, <code>30m</code>, <code>2h</code>,
+      <code>7d</code>, <code>2w</code> or <code>all</code>.</p>
+    <pre class="cmd"><code>filemag top --since 1h            # busiest apps, folders, sensitive accesses
+filemag who ~/.ssh --since 7d     # every app that touched a folder or file
+filemag app claude --since 2h     # everything one app touched</code></pre>
+    <p>History lives in <code>~/Library/Application Support/filemag/history.db</code>: one row per
+      app, action, file and minute, with a count. It's kept for 7 days (<code>--keep DAYS</code>
+      changes that) and only holds what filemag shows, not the hidden noise.</p>
+
+    <h2 id="export">Export for an LLM</h2>
+    <pre class="cmd"><code>filemag export --app claude --since 2h --copy</code></pre>
+    <p>That copies a Markdown report to your clipboard. It starts with a plain-English summary
+      (what each app changed, where, and anything sensitive), then tables of sensitive accesses,
+      changed files, apps, busy folders and every event, then a short note on how to read it.</p>
+    <table>
+      <tr><th>option</th><th>does</th></tr>
+      <tr><td><code>PATH</code></td><td>only this folder or file: <code>filemag export ~/projects/x</code></td></tr>
+      <tr><td><code>--app NAME</code></td><td>only this app</td></tr>
+      <tr><td><code>--sensitive</code></td><td>only sensitive accesses</td></tr>
+      <tr><td><code>--format F</code></td><td><code>md</code>, <code>jsonl</code> or <code>csv</code></td></tr>
+      <tr><td><code>-o FILE</code></td><td>write a file; the format follows its extension</td></tr>
+      <tr><td><code>--full-paths</code></td><td>keep <code>/Users/you/…</code> instead of <code>~/…</code></td></tr>
+    </table>
+    <p>In the UI, <kbd>e</kbd> exports what's on screen: the overview, one app, a folder or the
+      filtered trace.</p>
+    <div class="note"><strong>Before you paste:</strong> home paths become <code>~/…</code> so your
+      username stays out, but file names are still there. Skim the report first.</div>
+
+    <h2 id="privacy">Privacy</h2>
+    <ul>
+      <li><strong>Nothing leaves your Mac.</strong> No network code, no telemetry, no accounts, no
+        update checks.</li>
+      <li><strong>History</strong> is a SQLite file owned by you. <code>--no-history</code> turns it
+        off for a run, and <code>sudo filemag uninstall --purge</code> deletes it.</li>
+      <li><strong>Watch-only.</strong> filemag never blocks, changes or uploads anything.</li>
+    </ul>
+
+    <h2 id="signing">Full Disk Access and signing</h2>
+    <p>macOS ties Full Disk Access to a program's code signature. A self-built binary is "ad-hoc"
+      signed, so every rebuild looks like a new program and the permission is lost. Apple's fix is
+      a paid developer account; filemag uses a free one instead. <code>sudo filemag install</code>:</p>
+    <ol class="steps">
+      <li>Makes a self-signed certificate for code signing only, on your Mac. It's kept in its own
+        keychain file that only root can read
+        (<code>/Library/Application Support/filemag/signing.keychain-db</code>). It isn't added to
+        your login or System keychain and isn't trusted for anything else.</li>
+      <li>Copies filemag to root-owned <code>/Library/PrivilegedHelperTools/filemagd</code> and signs
+        it there, so root never runs a file that you, or malware running as you, could replace.</li>
+      <li>Starts it as a LaunchDaemon (<code>/Library/LaunchDaemons/dev.filemag.daemon.plist</code>).
+        It runs eslogger, saves history and streams events to the socket.</li>
+    </ol>
+    <p>The same certificate signs every upgrade, so macOS sees the same program and keeps the
+      permission.</p>
+
+    <h2 id="uninstall">Uninstall</h2>
+    <pre class="cmd"><code>sudo filemag uninstall          # keeps your history
+sudo filemag uninstall --purge  # deletes it too
+brew uninstall filemag</code></pre>
+    <p>This removes the recorder, its certificate and its log. Remove <code>filemagd</code> from
+      the Full Disk Access list by hand.</p>
+
+    <h2 id="limits">Limits</h2>
+    <ul>
+      <li><strong>macOS only for now.</strong> Linux (fanotify/eBPF) is on the list.</li>
+      <li><strong>Watch-only.</strong> Blocking a file open needs Apple's paid Endpoint Security
+        entitlement.</li>
+      <li><strong>Process tree:</strong> a process that started before filemag may show under its
+        own name until it does something.</li>
+      <li><strong>Writes:</strong> a WRITE means a file was opened for writing.
+        <code>--exact-writes</code> counts only real changes, at about twice the eslogger CPU.</li>
+      <li><strong>CPU use</strong> depends on how busy your Mac is: eslogger can't filter by
+        process before formatting events.</li>
+    </ul>
+
+    <h2 id="trouble">Troubleshooting</h2>
+    <h3><code>filemag status</code> says the recorder isn't running</h3>
+    <p>Usually Full Disk Access is missing. Run <code>sudo filemag install</code> again: it opens
+      the right settings page and shows <code>filemagd</code>. The recorder's log is at
+      <code>/var/log/filemag.log</code>; <code>filemag status</code> shows its last lines.</p>
+    <h3><code>sudo filemag</code> fails with a permission error</h3>
+    <p>Your terminal app needs Full Disk Access, and must be reopened after you switch it on.</p>
+    <h3>Full Disk Access was lost after an upgrade</h3>
+    <p>Run <code>sudo filemag install</code> again. If the certificate was deleted, it makes a new
+      one and you approve <code>filemagd</code> once more.</p>
+    <h3>Something else</h3>
+    <p><a href="https://github.com/thebunnyweb/filemag/issues">Open an issue</a> with the output of
+      <code>filemag status</code>.</p>
+  </article>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>filemag · MIT licence · a hobby project by <a href="https://github.com/thebunnyweb">thebunnyweb</a></span>
+    <span><a href="./">Home</a> · <a href="https://github.com/thebunnyweb/filemag">Source</a></span>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

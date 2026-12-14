@@ -1,0 +1,191 @@
+# filemag
+
+**See which app touches which file on your Mac.** A terminal monitor for file activity: what
+Claude Code, Cursor, your browser or a stray script reads, writes, creates, renames and
+deletes, as it happens. It flags the sensitive files (keys, tokens, keychains, `.env`) and
+keeps a week of history you can question or export for an LLM.
+
+![filemag cycling through its screens: overview, live trace, one app, folders, sensitive accesses](docs/img/filemag.svg)
+
+<sub>Made-up demo data (`scripts/make_demo.py`). Your own Mac looks busier.</sub>
+
+- **Live:** top apps by reads and writes, activity per app, hot folders, and every event with the
+  process chain behind it (`Claude Code → zsh → git`).
+- **Who did it:** events are credited to the app you'd recognise, not `node` or `zsh`. That's the
+  nearest coding agent, else the `.app`, else the command you typed in your terminal.
+- **Sensitive files:** `~/.ssh`, `~/.aws`, keychains, browser profiles, Mail, tokens, `.env`,
+  private keys. Not flagged when the owner touches them (ssh reading its own keys is fine).
+- **Quiet by default:** Spotlight, Time Machine, library loads and each app's own data folder
+  are hidden (`n` shows them).
+- **History:** `filemag top`, `filemag who ~/.ssh` and `filemag app claude` answer questions
+  about the last 7 days.
+- **Export:** `filemag export --since 2h --copy` gives a Markdown report that starts with a
+  plain-English summary, ready to paste into an LLM. JSONL and CSV are there too.
+
+Inspired by [LuLu](https://objective-see.org/products/lulu.html) (watching what apps do) and
+[macmon](https://github.com/vladkens/macmon) (a beautiful terminal monitor), for the file system.
+
+## Install
+
+You need macOS 13 or later and [Rust](https://rustup.rs) (`brew install rustup`).
+
+```bash
+git clone https://github.com/thebunnyweb/filemag && cd filemag
+```
+
+```bash
+cargo install --path .
+```
+
+<!-- When the tap exists: brew install thebunnyweb/tap/filemag -->
+
+## Try it without root
+
+Replay a made-up recording:
+
+```bash
+python3 scripts/make_demo.py > demo.jsonl
+```
+
+```bash
+filemag --replay demo.jsonl --home /Users/you --speed 4
+```
+
+## Watch your Mac
+
+filemag reads Apple's Endpoint Security events through `/usr/bin/eslogger`, which needs root and
+Full Disk Access. There are two ways to give it that.
+
+**Quick: with sudo each time.** First give your terminal app (Terminal, iTerm, Ghostty…) Full
+Disk Access in System Settings → Privacy & Security → Full Disk Access, and reopen it. Then:
+
+```bash
+sudo filemag
+```
+
+**Better: install the background recorder once.** It records history even while the UI is
+closed, and then `filemag` runs as you, without sudo:
+
+```bash
+sudo filemag install
+```
+
+It shows you how to give the recorder Full Disk Access (once). After that:
+
+```bash
+filemag
+```
+
+```bash
+filemag status
+```
+
+Run `sudo filemag install` again after every upgrade.
+
+### Keys
+
+| key | does |
+| --- | --- |
+| `1`–`4`, `tab` | overview · live trace · one app · folders |
+| `↑` `↓` | pick an app or folder, scroll the trace |
+| `⏎` | open the picked app (overview), trace the picked folder (folders) |
+| `/` | filter: `claude op:write,del ~/projects app:"Google Chrome" is:sensitive` |
+| `s` | only sensitive events |
+| `space` | pause (events keep counting) |
+| `n` | show hidden noise |
+| `e` | export what's on screen as Markdown (clipboard and a file) |
+| `?` | help |
+| `q` | quit and print a summary |
+
+## Ask the history
+
+No sudo needed:
+
+```bash
+filemag top --since 1h
+```
+
+```bash
+filemag who ~/.ssh --since 7d
+```
+
+```bash
+filemag app claude --since 2h
+```
+
+```bash
+filemag export --app claude --since 2h --copy
+```
+
+`export` writes Markdown (summary first), JSONL or CSV (`--format`, or from `-o`'s extension).
+You can narrow it to a folder (`filemag export ~/projects/x`) or to sensitive accesses only
+(`--sensitive`). Paths in your home folder are written as `~/…`, so your username stays out of
+a pasted report.
+
+## Privacy
+
+- **Nothing leaves your Mac.** filemag has no network code, no telemetry, no accounts and no
+  update checks.
+- **History** is a SQLite file at `~/Library/Application Support/filemag/history.db`, owned by
+  you. It keeps one row per app, action, file and minute (with a count) for 7 days
+  (`--keep DAYS`). It only holds what filemag shows, not the hidden noise.
+- `--no-history` turns history off for a run. `sudo filemag uninstall --purge` deletes it.
+
+## How the recorder keeps Full Disk Access without a paid Apple account
+
+macOS ties Full Disk Access to a program's code signature. A self-built binary is "ad-hoc"
+signed, so every rebuild looks like a new program and the permission is lost.
+`sudo filemag install` works around this:
+
+1. It makes a self-signed certificate for code signing only, on your Mac. The certificate is kept
+   in its own keychain file, readable only by root
+   (`/Library/Application Support/filemag/signing.keychain-db`). It's not added to your login or
+   System keychain, and it isn't trusted for anything else.
+2. It copies filemag to root-owned `/Library/PrivilegedHelperTools/filemagd` and signs it there.
+   That way root never runs a file that you, or malware running as you, could replace.
+3. It starts it as a LaunchDaemon (`/Library/LaunchDaemons/dev.filemag.daemon.plist`). The recorder
+   runs eslogger, saves history, and streams events to `/var/run/filemag.sock`. Only root and
+   admins can read the socket.
+
+The same certificate signs every upgrade, so macOS sees the same program and keeps the
+permission.
+
+## Remove it
+
+```bash
+sudo filemag uninstall
+```
+
+This removes the recorder, its certificate and its log, and keeps your history unless you add
+`--purge`. Remove `filemagd` from the Full Disk Access list by hand.
+
+## Limits
+
+- **macOS only for now.** Linux (fanotify/eBPF) is on the list.
+- **Watch-only.** Blocking a file open needs Apple's paid Endpoint Security entitlement.
+- **Process tree:** filemag sees exec, fork and exit, but a process that started before filemag
+  may show under its own name until it does something.
+- **Write detection:** a WRITE means a file was opened for writing. `--exact-writes` counts only
+  real changes, at about twice the eslogger CPU.
+- **eslogger's CPU use** depends on how busy your Mac is. eslogger can't filter by process before
+  formatting events.
+
+## Hacking on it
+
+```bash
+cargo test
+```
+
+The rules for what's noise, what's sensitive and who gets credited are in
+[`src/rules.rs`](src/rules.rs). `docs/` has more detail ([usage notes](docs/M0-spike.md)) and
+[PLAN.md](PLAN.md) has the design. To make the screenshot above:
+
+```bash
+python3 scripts/make_demo.py > /tmp/demo.jsonl
+for s in overview trace app folders; do filemag --replay /tmp/demo.jsonl --home /Users/you --snapshot 120x34 --screen $s > /tmp/$s.ansi; done
+python3 scripts/ansi2svg.py docs/img/filemag.svg /tmp/overview.ansi /tmp/trace.ansi /tmp/app.ansi /tmp/folders.ansi
+```
+
+## License
+
+MIT. A hobby project: free, no paid tier, no donations.

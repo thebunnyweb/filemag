@@ -1,0 +1,22 @@
+[package]
+name = "filemag"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "See which app touches which file on your Mac: a terminal monitor for file activity."
+repository = "https://github.com/thebunnyweb/filemag"
+readme = "README.md"
+keywords = ["macos", "monitor", "files", "tui", "security"]
+categories = ["command-line-utilities"]
+publish = false
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

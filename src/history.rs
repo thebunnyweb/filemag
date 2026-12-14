@@ -1,0 +1,362 @@
+//! History: every shown event, rolled up per minute, in a local SQLite file.
+//!
+//! One row per (minute, app, op, path) with a count, so a busy week stays
+//! small. Written from its own thread in batches; read by `filemag top`,
+//! `who` and `app`. Nothing ever leaves this file.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::engine::Shown;
+use crate::event::Op;
+
+pub const DEFAULT_KEEP_DAYS: u64 = 7;
+const FLUSH_EVERY: Duration = Duration::from_secs(2);
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS events (
+    minute    INTEGER NOT NULL,  -- unix time / 60
+    app       TEXT    NOT NULL,
+    op        TEXT    NOT NULL,  -- READ WRITE NEW MV DEL LINK LIST
+    path      TEXT    NOT NULL,
+    dest      TEXT,              -- rename / link target
+    via       TEXT,              -- process chain, outermost first: 'zsh → git'
+    sensitive TEXT,              -- why it's sensitive, if flagged
+    pid       INTEGER,
+    count     INTEGER NOT NULL,
+    first     REAL    NOT NULL,  -- unix seconds
+    last      REAL    NOT NULL,
+    PRIMARY KEY (minute, app, op, path)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS events_path ON events (path);
+CREATE INDEX IF NOT EXISTS events_app ON events (app, minute);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+";
+
+/// `~/Library/Application Support/filemag/history.db` for the real user.
+pub fn default_path(home: &str) -> PathBuf {
+    Path::new(home).join("Library/Application Support/filemag/history.db")
+}
+
+/// One event (or a repeat of it) for the writer thread.
+#[derive(Debug, Clone)]
+pub struct Record {
+    pub epoch: f64,
+    pub app: String,
+    pub op: Op,
+    pub path: String,
+    pub dest: Option<String>,
+    pub via: String,
+    pub sensitive: Option<&'static str>,
+    pub pid: i32,
+}
+
+impl Record {
+    pub fn of(s: &Shown, epoch: f64) -> Record {
+        Record {
+            epoch,
+            app: s.attr.app.clone(),
+            op: s.op,
+            path: s.path.clone(),
+            dest: s.dest.clone(),
+            via: s.attr.via.join(" → "),
+            sensitive: s.sensitive,
+            pid: s.attr.app_pid,
+        }
+    }
+}
+
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    // WAL: the CLI can read while a live run writes.
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.execute_batch(SCHEMA)?;
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '1')", [])?;
+    Ok(conn)
+}
+
+/// Open read-only, for queries. None if there's no history yet.
+pub fn open_read(path: &Path) -> rusqlite::Result<Option<Connection>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(Some(conn))
+}
+
+pub struct Writer {
+    pub tx: Sender<Record>,
+    handle: JoinHandle<rusqlite::Result<u64>>,
+}
+
+impl Writer {
+    /// Stop: flush what's buffered and return how many events were stored.
+    pub fn finish(self) -> rusqlite::Result<u64> {
+        drop(self.tx);
+        self.handle.join().unwrap_or(Ok(0))
+    }
+}
+
+/// Start the writer thread. `keep_days` = 0 keeps everything.
+pub fn spawn_writer(conn: Connection, keep_days: u64) -> Writer {
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || write_loop(conn, rx, keep_days));
+    Writer { tx, handle }
+}
+
+type Key = (i64, String, Op, String);
+
+struct Agg {
+    count: u64,
+    first: f64,
+    last: f64,
+    dest: Option<String>,
+    via: String,
+    sensitive: Option<&'static str>,
+    pid: i32,
+}
+
+fn write_loop(mut conn: Connection, rx: Receiver<Record>, keep_days: u64) -> rusqlite::Result<u64> {
+    let mut buf: HashMap<Key, Agg> = HashMap::new();
+    let mut stored = 0u64;
+    let mut last_flush = Instant::now();
+    let mut last_prune: Option<Instant> = None;
+    loop {
+        let msg = rx.recv_timeout(FLUSH_EVERY);
+        match msg {
+            Ok(r) => {
+                stored += 1;
+                let key = ((r.epoch / 60.0).floor() as i64, r.app, r.op, r.path);
+                let a = buf.entry(key).or_insert_with(|| Agg {
+                    count: 0,
+                    first: r.epoch,
+                    last: r.epoch,
+                    dest: r.dest.clone(),
+                    via: r.via.clone(),
+                    sensitive: r.sensitive,
+                    pid: r.pid,
+                });
+                a.count += 1;
+                a.first = a.first.min(r.epoch);
+                a.last = a.last.max(r.epoch);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                flush(&mut conn, &mut buf)?;
+                return Ok(stored);
+            }
+        }
+        if last_flush.elapsed() >= FLUSH_EVERY {
+            flush(&mut conn, &mut buf)?;
+            last_flush = Instant::now();
+        }
+        if keep_days > 0 && last_prune.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
+            prune(&conn, keep_days, crate::sys::epoch_now())?;
+            last_prune = Some(Instant::now());
+        }
+    }
+}
+
+fn flush(conn: &mut Connection, buf: &mut HashMap<Key, Agg>) -> rusqlite::Result<()> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO events (minute, app, op, path, dest, via, sensitive, pid, count, first, last)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (minute, app, op, path) DO UPDATE SET
+                count = count + excluded.count,
+                first = min(first, excluded.first),
+                last  = max(last, excluded.last)",
+        )?;
+        for ((minute, app, op, path), a) in buf.drain() {
+            st.execute(params![
+                minute,
+                app,
+                op.label(),
+                path,
+                a.dest,
+                a.via,
+                a.sensitive,
+                a.pid,
+                a.count as i64,
+                a.first,
+                a.last
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Drop rows older than `keep_days`.
+pub fn prune(conn: &Connection, keep_days: u64, now: f64) -> rusqlite::Result<usize> {
+    let cutoff = ((now - keep_days as f64 * 86400.0) / 60.0).floor() as i64;
+    conn.execute("DELETE FROM events WHERE minute < ?1", [cutoff])
+}
+
+// ───────────────────────────── Queries ─────────────────────────────
+
+/// Events grouped by app, op, path (and the chain they came through).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub app: String,
+    pub op: Op,
+    pub path: String,
+    pub dest: Option<String>,
+    pub via: String,
+    pub sensitive: Option<String>,
+    pub count: u64,
+    pub first: f64,
+    pub last: f64,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Scope {
+    /// Unix seconds; only events at or after this.
+    pub since: f64,
+    /// Exact app name.
+    pub app: Option<String>,
+    /// A folder or file: matches it and everything under it.
+    pub under: Option<String>,
+}
+
+pub fn hits(conn: &Connection, scope: &Scope) -> rusqlite::Result<Vec<Hit>> {
+    let min_minute = (scope.since / 60.0).floor() as i64;
+    let mut sql = String::from(
+        "SELECT app, op, path, max(dest), max(via), max(sensitive), sum(count), min(first), max(last)
+         FROM events WHERE minute >= ?1",
+    );
+    let mut args: Vec<rusqlite::types::Value> = vec![min_minute.into()];
+    if let Some(app) = &scope.app {
+        args.push(app.clone().into());
+        sql += &format!(" AND app = ?{}", args.len());
+    }
+    if let Some(dir) = &scope.under {
+        let dir = dir.trim_end_matches('/');
+        // path = dir, or path inside dir: '/a/b/' <= path < '/a/b0' ('0' follows '/').
+        args.push(dir.to_string().into());
+        let n = args.len();
+        args.push(format!("{dir}/").into());
+        args.push(format!("{dir}0").into());
+        sql += &format!(
+            " AND (path = ?{n} OR (path >= ?{} AND path < ?{}) OR (dest >= ?{} AND dest < ?{}))",
+            n + 1,
+            n + 2,
+            n + 1,
+            n + 2
+        );
+    }
+    sql += " GROUP BY app, op, path ORDER BY sum(count) DESC";
+    let mut st = conn.prepare(&sql)?;
+    let rows = st.query_map(rusqlite::params_from_iter(args), |r| {
+        let op: String = r.get(1)?;
+        Ok(Hit {
+            app: r.get(0)?,
+            op: Op::from_label(&op).unwrap_or(Op::Read),
+            path: r.get(2)?,
+            dest: r.get(3)?,
+            via: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            sensitive: r.get(5)?,
+            count: r.get::<_, i64>(6)? as u64,
+            first: r.get(7)?,
+            last: r.get(8)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// App names seen since `since`, busiest first.
+pub fn apps(conn: &Connection, since: f64) -> rusqlite::Result<Vec<(String, u64)>> {
+    let mut st = conn.prepare(
+        "SELECT app, sum(count) FROM events WHERE minute >= ?1 GROUP BY app ORDER BY sum(count) DESC",
+    )?;
+    let rows = st.query_map([(since / 60.0).floor() as i64], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?;
+    rows.collect()
+}
+
+/// The latest event saved.
+pub fn newest(conn: &Connection) -> rusqlite::Result<Option<f64>> {
+    conn.query_row("SELECT max(last) FROM events", [], |r| r.get::<_, Option<f64>>(0)).optional().map(Option::flatten)
+}
+
+/// When history starts (the oldest event kept).
+pub fn oldest(conn: &Connection) -> rusqlite::Result<Option<f64>> {
+    conn.query_row("SELECT min(first) FROM events", [], |r| r.get::<_, Option<f64>>(0)).optional().map(Option::flatten)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(epoch: f64, app: &str, op: Op, path: &str) -> Record {
+        Record {
+            epoch,
+            app: app.into(),
+            op,
+            path: path.into(),
+            dest: None,
+            via: "zsh → git".into(),
+            sensitive: None,
+            pid: 7,
+        }
+    }
+
+    fn temp_db(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("filemag-test-{name}-{}.db", std::process::id()));
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", p.display()));
+        }
+        p
+    }
+
+    #[test]
+    fn rolls_up_per_minute_and_queries() {
+        let p = temp_db("rollup");
+        let w = spawn_writer(open(&p).unwrap(), 0);
+        for t in [600.0, 610.0, 650.0] {
+            w.tx.send(rec(t, "Claude Code", Op::Read, "/Users/x/p/a.rs")).unwrap();
+        }
+        w.tx.send(rec(700.0, "Claude Code", Op::Read, "/Users/x/p/a.rs")).unwrap(); // next minute
+        w.tx.send(rec(700.0, "Claude Code", Op::Write, "/Users/x/p/b.rs")).unwrap();
+        let mut s = rec(705.0, "python3", Op::Read, "/Users/x/.ssh/id_ed25519");
+        s.sensitive = Some("ssh keys");
+        w.tx.send(s).unwrap();
+        w.tx.send(rec(706.0, "zsh", Op::Read, "/Users/x/.sshx")).unwrap(); // not under ~/.ssh
+        assert_eq!(w.finish().unwrap(), 7);
+
+        let c = open_read(&p).unwrap().unwrap();
+        let n: i64 = c.query_row("SELECT count(*) FROM events", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 5, "a.rs read in two minutes = two rows");
+
+        let all = hits(&c, &Scope::default()).unwrap();
+        let a = all.iter().find(|h| h.path.ends_with("a.rs")).unwrap();
+        assert_eq!((a.count, a.first, a.last), (4, 600.0, 700.0));
+        assert_eq!(a.via, "zsh → git");
+
+        let ssh = hits(&c, &Scope { under: Some("/Users/x/.ssh".into()), ..Default::default() }).unwrap();
+        assert_eq!(ssh.len(), 1);
+        assert_eq!(ssh[0].app, "python3");
+        assert_eq!(ssh[0].sensitive.as_deref(), Some("ssh keys"));
+
+        let claude = hits(&c, &Scope { app: Some("Claude Code".into()), since: 660.0, ..Default::default() }).unwrap();
+        assert_eq!(claude.iter().map(|h| h.count).sum::<u64>(), 2, "only the 11th minute on");
+
+        assert_eq!(apps(&c, 0.0).unwrap()[0], ("Claude Code".to_string(), 5));
+        assert_eq!(oldest(&c).unwrap(), Some(600.0));
+        drop(c);
+
+        let c = open(&p).unwrap();
+        assert_eq!(prune(&c, 1, 86400.0 + 660.0).unwrap(), 1, "only the minute-10 row goes");
+    }
+}

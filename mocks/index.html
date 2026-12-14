@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>filemag: terminal mocks</title>
+<style>
+  :root{
+    --bg:#0b0d12; --term:#0f1218; --line:#2a2f3a; --fg:#c9d1d9; --dim:#6b7380; --faint:#3a404c;
+    --green:#7ee787; --cyan:#79c0ff; --mag:#d2a8ff; --yel:#e3b341; --org:#ffa657; --red:#ff7b72; --teal:#56d4bc;
+    --claude:#e8875b; --cursor:#79c0ff; --chrome:#7ee787; --py:#e3b341; --slack:#d2a8ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter",sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1400px;margin:0 auto}
+  h1{font-size:28px;margin:0 0 4px;letter-spacing:-.3px}
+  h1 span{color:var(--claude)}
+  .lede{color:var(--dim);margin:0 0 28px;max-width:760px}
+  nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:28px}
+  nav a{color:var(--fg);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px}
+  nav a:hover{border-color:var(--claude)}
+  h2{font-size:17px;margin:44px 0 4px}
+  h2 small{color:var(--dim);font-weight:400;margin-left:8px;font-family:ui-monospace,monospace;font-size:12px}
+  .cap{color:var(--dim);margin:0 0 12px;max-width:820px}
+
+  /* terminal window */
+  .win{background:var(--term);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+  .chrome{display:flex;align-items:center;gap:7px;padding:9px 12px;background:#151922;border-bottom:1px solid var(--line)}
+  .chrome i{width:11px;height:11px;border-radius:50%;display:inline-block}
+  .chrome i:nth-child(1){background:#ff5f57}.chrome i:nth-child(2){background:#febc2e}.chrome i:nth-child(3){background:#28c840}
+  .chrome b{flex:1;text-align:center;color:var(--dim);font-weight:500;font-size:12px;font-family:ui-monospace,monospace}
+  .tty{font:11.5px/1.55 "JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;padding:10px 12px 8px;white-space:pre;overflow-x:auto}
+
+  /* tui pieces */
+  .top{display:flex;gap:14px;align-items:center;padding:2px 4px 8px}
+  .logo{color:#0b0d12;background:var(--claude);font-weight:700;padding:0 6px;border-radius:3px}
+  .tabs span{padding:0 6px;color:var(--dim)} .tabs span.on{color:var(--fg);background:#232836;border-radius:3px}
+  .sp{flex:1}
+  .grid{display:grid;gap:8px;margin-top:10px}
+  .box+.box{margin-top:14px}
+  .grid>.box{margin-top:0}
+  .g2{grid-template-columns:1.35fr 1fr}
+  .g3{grid-template-columns:1fr 1fr 1fr}
+  .box{border:1px solid var(--line);border-radius:6px;padding:4px 10px 6px;position:relative;min-width:0;overflow:hidden}
+  .box>.t{position:absolute;top:4px;left:10px;padding:0;color:var(--fg);font-weight:600}
+  .box>.t em{font-style:normal;color:var(--dim);font-weight:400}
+  .box.hot{border-color:#5a2a2a}
+  .box.hot>.t{color:var(--red)}
+  .keys{color:var(--dim);padding:8px 4px 2px}
+  .keys b{color:var(--fg);font-weight:600}
+  .dim{color:var(--dim)} .faint{color:var(--faint)} .g{color:var(--green)} .c{color:var(--cyan)} .m{color:var(--mag)}
+  .y{color:var(--yel)} .o{color:var(--org)} .r{color:var(--red)} .tl{color:var(--teal)} .b{font-weight:700}
+  .cl{color:var(--claude)} .cu{color:var(--cursor)} .ch{color:var(--chrome)} .py{color:var(--py)} .sl{color:var(--slack)}
+  .sel{background:#1f2533;display:inline-block;width:100%}
+  .pill{padding:0 4px;border-radius:3px;color:#0b0d12;font-weight:700}
+  .pr{background:var(--cyan)} .pw{background:var(--org)} .pc{background:var(--green)} .pd{background:var(--red)} .pn{background:var(--mag)} .px{background:var(--yel)}
+  .modal{border:1px solid var(--claude);border-radius:6px;padding:10px 12px;background:#12151d;box-shadow:0 0 0 9999px rgba(8,10,14,.55)}
+  .stack{position:relative}
+  .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  .under{opacity:.35}
+  .notes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+  .note{border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--dim);font-size:13px}
+  .note b{color:var(--fg)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1><span>filemag</span>: who touched my files?</h1>
+<p class="lede">Mocks of a macmon-style terminal monitor for the file system. LuLu shows every app that talks to the network; filemag shows every app that opens, writes or deletes a file, live, with an export you can paste into an LLM. All data below is made up.</p>
+<nav>
+  <a href="#overview">1 · Overview</a><a href="#trace">2 · Live trace</a><a href="#app">3 · App view</a>
+  <a href="#folder">4 · Folder view</a><a href="#export">5 · Export</a><a href="#guard">6 · Guard (v2)</a>
+</nav>
+
+<!-- ============ 1 OVERVIEW ============ -->
+<h2 id="overview">1 · Overview <small>$ sudo filemag</small></h2>
+<p class="cap">The home screen. Who is busiest, where they're working, and anything that touched a sensitive path. System noise (Spotlight, Time Machine, caches) is hidden; press <b>n</b> to show it.</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag — 132×38</b></div>
+<div class="tty"><div class="top"><span class="logo">filemag</span><span class="tabs"><span class="on">1 overview</span><span>2 trace</span><span>3 apps</span><span>4 folders</span><span>5 export</span></span><span class="sp"></span><span class="g">●</span> <span>live · eslogger</span>  <span class="dim">2,413 ev/s · 41 procs · noise hidden 18,902</span>  <span class="dim">14:32:07</span></div><div class="grid g2"><div class="box"><span class="t">Top apps <em>last 5 min · reads <span class="c">■</span> writes <span class="o">■</span></em></span>
+<span class="dim">  app                 activity                          reads  writes  files  outside</span>
+<span class="sel"><span class="cl">◆ Claude Code       </span> <span class="c">██████████████████</span><span class="o">█████</span><span class="faint">░░░░░</span>   <span>4,812</span>     <span class="o">212</span>    388   <span class="r">▲ 3</span></span>
+<span class="cu">◆ Cursor            </span> <span class="c">███████████</span><span class="o">██</span><span class="faint">░░░░░░░░░░░░░░░</span>   2,940      61    204   <span class="dim">0</span>
+<span class="ch">◆ Google Chrome     </span> <span class="c">██████</span><span class="o">████</span><span class="faint">░░░░░░░░░░░░░░░░░░</span>   1,377     934     96   <span class="dim">–</span>
+<span class="py">◆ python3 (orphan)  </span> <span class="c">████</span><span class="o">█</span><span class="faint">░░░░░░░░░░░░░░░░░░░░░░░</span>     822      40     31   <span class="r">▲ 1</span>
+<span class="sl">◆ Slack             </span> <span class="c">██</span><span class="o">███</span><span class="faint">░░░░░░░░░░░░░░░░░░░░░░░</span>     301     388     22   <span class="dim">–</span>
+<span class="tl">◆ git               </span> <span class="c">███</span><span class="faint">░░░░░░░░░░░░░░░░░░░░░░░░░</span>     514       9    140   <span class="dim">0</span>
+<span class="dim">◆ 23 more…</span></div><div class="box"><span class="t">Activity <em>events / s · 10 min</em></span>
+<span class="cl">Claude </span> <span class="cl">▂▂▃▃▂▅▇█▇▆▅▃▃▅▇██▇▅▃▂▂▃▆██▇▅▄▃▃▂</span>  <span class="b">1,140</span>
+<span class="cu">Cursor </span> <span class="cu">▃▃▃▄▃▃▂▂▃▃▄▅▄▃▃▂▂▂▃▃▃▄▄▃▂▂▃▃▃▄▃</span>    610
+<span class="ch">Chrome </span> <span class="ch">▁▁▂▁▁▁▂▅▂▁▁▁▁▂▁▁▁▁▂▇▂▁▁▁▁▂▁▁▁▂▁</span>    388
+<span class="py">python3</span> <span class="py">▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▅█▆▂▁▁▁▁▁</span>    201
+<span class="dim">all    </span> <span class="g">▃▃▄▄▃▅▇█▇▆▅▄▄▅▇██▇▆▇▄▃▅▇██▇▅▄▄▃</span>  <span class="b">2,413</span>
+
+<span class="dim">ops     </span><span class="pill pr">READ</span> 71%  <span class="pill pw">WRITE</span> 14%  <span class="pill pc">NEW</span> 8%  <span class="pill pd">DEL</span> 3%  <span class="pill pn">MV</span> 4%</div></div><div class="grid g2" style="margin-top:12px"><div class="box"><span class="t">Hot folders <em>who's in them</em></span>
+<span class="dim">  folder                                   events  by</span>
+  ~/projects/filemag/src                   2,104   <span class="cl">████████████</span><span class="cu">███</span>
+  ~/projects/boop                            918   <span class="cu">██████</span><span class="tl">█</span>
+  ~/Library/Application Support/Google       870   <span class="ch">██████</span>
+  ~/projects/filemag/node_modules            611   <span class="cl">████</span>
+  ~/Downloads                                233   <span class="ch">█</span><span class="py">█</span>
+  <span class="r">~/.ssh                                       4   </span><span class="cl">▌</span><span class="py">▌</span>
+  ~/Documents/taxes                           2   <span class="py">▌</span></div><div class="box hot"><span class="t">⚠ Sensitive <em>3 new · press s</em></span>
+<span class="r">14:31:52</span>  <span class="py">python3</span>      <span class="pill pr">READ</span>  <span class="r">~/.ssh/id_ed25519</span>
+<span class="dim">          pid 81902 · parent: launchd · unsigned</span>
+<span class="y">14:30:11</span>  <span class="cl">Claude Code</span>  <span class="pill pr">READ</span>  ~/.ssh/config
+<span class="dim">          via zsh → cat · outside project</span>
+<span class="y">14:28:40</span>  <span class="cl">Claude Code</span>  <span class="pill pr">READ</span>  ~/projects/filemag/.env
+<span class="dim">          via node → rg · inside project</span>
+<span class="dim">14:02:17</span>  <span class="ch">Chrome</span>       <span class="pill pw">WRITE</span> <span class="dim">~/Library/…/Cookies</span>
+<span class="dim">          expected (own profile) · muted</span></div></div><div class="keys"><b>1-5</b> screens  <b>↑↓</b> move  <b>⏎</b> open app  <b>/</b> filter  <b>s</b> sensitive  <b>n</b> show noise  <b>space</b> pause  <b>e</b> export  <b>?</b> help  <b>q</b> quit</div></div></div>
+
+<!-- ============ 2 TRACE ============ -->
+<h2 id="trace">2 · Live trace <small>press 2</small></h2>
+<p class="cap">Every event, as it happens. Type to filter (<b>app</b>, <b>path</b>, <b>op</b>, all together). Repeated reads of the same file fold into one line with a count. <b>space</b> pauses so you can read.</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag — 132×38</b></div>
+<div class="tty"><div class="top"><span class="logo">filemag</span><span class="tabs"><span>1 overview</span><span class="on">2 trace</span><span>3 apps</span><span>4 folders</span><span>5 export</span></span><span class="sp"></span><span class="g">●</span> live  <span class="dim">showing 1,140 of 2,413 ev/s</span></div><div class="box"><span class="t">Filter</span><span class="cl">❯</span> claude  <span class="dim">op:</span>write,new,del,mv  <span class="dim">path:</span>~/  <span class="cl">▌</span>                                         <span class="dim">matching 38 ev/s · tab: add field</span></div><div class="box" style="margin-top:12px"><span class="t">Events <em>newest on top</em></span>
+<span class="dim">time          app            via                 op     path                                                   size   ×</span>
+<span class="sel">14:32:07.412  <span class="cl">Claude Code</span>    <span class="dim">node → Write</span>        <span class="pill pw">WRITE</span>  ~/projects/filemag/src/collector/eslogger.rs          4.1K</span>
+14:32:07.398  <span class="cl">Claude Code</span>    <span class="dim">node → Write</span>        <span class="pill pc">NEW</span>    ~/projects/filemag/src/collector/eslogger.rs.tmp      4.1K
+14:32:06.977  <span class="cl">Claude Code</span>    <span class="dim">zsh → cargo</span>         <span class="pill pw">WRITE</span>  ~/projects/filemag/target/debug/.fingerprint/…        <span class="dim"> 220</span>  <span class="y">×412</span>
+14:32:05.210  <span class="cl">Claude Code</span>    <span class="dim">zsh → git</span>           <span class="pill pw">WRITE</span>  ~/projects/filemag/.git/index                         <span class="dim"> 18K</span>
+14:32:05.204  <span class="cl">Claude Code</span>    <span class="dim">zsh → git</span>           <span class="pill pn">MV</span>     ~/projects/filemag/.git/index.lock → index
+14:32:01.006  <span class="cl">Claude Code</span>    <span class="dim">zsh → rm</span>            <span class="pill pd">DEL</span>    ~/projects/filemag/mocks/old.html
+14:31:58.553  <span class="cl">Claude Code</span>    <span class="dim">node</span>                <span class="pill pw">WRITE</span>  ~/.claude/projects/-Users-you-projects-filemag/…    <span class="dim"> 2.2K</span>  <span class="y">×9</span>
+14:31:44.120  <span class="cl">Claude Code</span>    <span class="dim">zsh → npm</span>           <span class="pill pc">NEW</span>    ~/projects/filemag/node_modules/.package-lock.json     91K
+14:31:44.090  <span class="cl">Claude Code</span>    <span class="dim">zsh → npm</span>           <span class="pill pc">NEW</span>    ~/projects/filemag/node_modules/ratatui-web/…          <span class="dim">     </span>  <span class="y">×188</span>
+<span class="r">14:30:11.731  <span class="cl">Claude Code</span>    <span class="dim">zsh → cat</span>           <span class="pill pr">READ</span>   ~/.ssh/config                                    <span class="r">⚠ outside project</span></span>
+14:29:02.448  <span class="cl">Claude Code</span>    <span class="dim">node → Edit</span>         <span class="pill pw">WRITE</span>  ~/projects/filemag/PLAN.md                            6.0K
+<span class="dim">                                         ▼ 1,204 more · PgDn</span></div><div class="keys"><b>space</b> pause  <b>/</b> filter  <b>⏎</b> event details  <b>f</b> follow app  <b>c</b> copy line  <b>o</b> reveal in Finder  <b>w</b> wrap paths  <b>esc</b> clear filter</div></div></div>
+
+<!-- ============ 3 APP ============ -->
+<h2 id="app">3 · App view <small>⏎ on an app</small></h2>
+<p class="cap">Everything one app did. Child processes (<span class="dim">rg, git, cargo, cat</span>) are counted under the app that started them, so "Claude Code" really means Claude and every tool it ran. Its project folder is detected; anything outside is flagged.</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag — 132×38</b></div>
+<div class="tty"><div class="top"><span class="logo">filemag</span><span class="tabs"><span>1 overview</span><span>2 trace</span><span class="on">3 apps</span><span>4 folders</span><span>5 export</span></span><span class="sp"></span><span class="dim">apps ›</span> <span class="cl b">Claude Code</span>  <span class="dim">since 13:05 · 1h 27m</span></div><div class="grid g3"><div class="box"><span class="t">Process tree <em>live</em></span>
+<span class="cl">claude</span> <span class="dim">81022 · Anthropic</span>
+├─ <span>node</span> <span class="dim">81023</span>       <span class="c">11.2k</span>
+│  ├─ <span>rg</span> <span class="dim">×214</span>          <span class="c">31.0k</span>
+│  └─ <span>zsh</span> <span class="dim">81301</span>
+│     ├─ <span>git</span> <span class="dim">×38</span>       <span class="c">4.1k</span>
+│     ├─ <span>cargo</span> <span class="dim">81877</span>  <span class="o">9.7k</span>
+│     │  └─ <span>rustc</span> <span class="dim">×12</span>  <span class="o">22.3k</span>
+│     ├─ <span>npm</span> <span class="dim">81444</span>     <span class="o">1.9k</span>
+│     └─ <span class="r">cat</span> <span class="dim">81590</span>     <span class="r">1 ⚠</span>
+└─ <span>mcp-server</span> <span class="dim">81050</span>  <span class="c">120</span>
+
+<span class="dim">project:</span> ~/projects/filemag
+<span class="dim">signed:</span>  <span class="g">✓</span> Anthropic PBC</div><div class="box"><span class="t">Folders <em>read / write</em></span>
+<span class="dim">                         r      w</span>
+~/projects/filemag/
+  src/              <span class="c">█████████</span><span class="o">███</span>
+  target/           <span class="c">███</span><span class="o">███████</span>
+  node_modules/     <span class="c">████</span><span class="o">██</span>
+  .git/             <span class="c">██</span><span class="o">█</span>
+  mocks/            <span class="c">▌</span><span class="o">█</span>
+~/.claude/          <span class="c">█</span><span class="o">█</span>
+~/projects/boop/    <span class="c">██</span>        <span class="y">outside</span>
+<span class="r">~/.ssh/</span>             <span class="r">▌</span>         <span class="r">outside ⚠</span>
+/usr/local/bin/     <span class="c">▌</span>         <span class="dim">tools</span>
+
+<span class="dim">totals</span>  <span class="c">48.2k reads</span> · <span class="o">2.1k writes</span>
+        <span class="g">318 new</span> · <span class="r">6 deleted</span></div><div class="box"><span class="t">Changed files <em>w · new · del</em></span>
+<span class="pill pw">W</span> src/collector/eslogger.rs   <span class="dim">×7</span>
+<span class="pill pw">W</span> src/engine/tree.rs          <span class="dim">×4</span>
+<span class="pill pc">N</span> src/ui/overview.rs
+<span class="pill pc">N</span> src/ui/trace.rs
+<span class="pill pw">W</span> Cargo.toml                  <span class="dim">×2</span>
+<span class="pill pw">W</span> PLAN.md
+<span class="pill pc">N</span> mocks/index.html
+<span class="pill pd">D</span> mocks/old.html
+<span class="pill pn">M</span> .git/index.lock → index    <span class="dim">×38</span>
+<span class="dim">+ 312 under target/ (hidden)</span>
+
+<span class="dim">read-only, outside project:</span>
+<span class="r">~/.ssh/config</span>   <span class="dim">14:30 via cat</span>
+~/projects/boop/README.md</div></div><div class="keys"><b>tab</b> next pane  <b>⏎</b> open folder  <b>t</b> trace this app  <b>h</b> hide build dirs  <b>e</b> export this app  <b>esc</b> back</div></div></div>
+
+<!-- ============ 4 FOLDER ============ -->
+<h2 id="folder">4 · Folder view <small>$ filemag who ~/.ssh</small></h2>
+<p class="cap">Flip it around: pick a folder, see every app that touched it. Good for "has anything read my SSH keys / AWS creds / tax PDFs today?"</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag — 132×38</b></div>
+<div class="tty"><div class="top"><span class="logo">filemag</span><span class="tabs"><span>1 overview</span><span>2 trace</span><span>3 apps</span><span class="on">4 folders</span><span>5 export</span></span><span class="sp"></span><span class="dim">folders ›</span> <span class="r b">~/.ssh</span> <span class="r">sensitive</span>  <span class="dim">range: today</span></div><div class="grid g2"><div class="box hot"><span class="t">Who touched it <em>today</em></span>
+<span class="dim">app                files  reads  writes   first   last    verdict</span>
+<span class="sel"><span class="py">python3 (orphan)</span>       1      3       0   14:31   14:31   <span class="r b">unexpected · unsigned</span></span>
+<span class="cl">Claude Code</span>            1      1       0   14:30   14:30   <span class="y">outside project</span>
+<span class="dim">ssh</span>                    3     41       2   09:02   14:12   <span class="g">expected</span>
+<span class="dim">ssh-agent</span>              1      6       0   09:02   09:02   <span class="g">expected</span>
+<span class="dim">git</span>                    1     12       0   09:15   13:58   <span class="g">expected (via ssh)</span>
+
+<span class="dim">file              python3  Claude  ssh  agent  git</span>
+id_ed25519           <span class="r">●</span>              <span class="g">●</span>    <span class="g">●</span>
+id_ed25519.pub                       <span class="g">●</span>
+config                        <span class="y">●</span>     <span class="g">●</span>          <span class="g">●</span>
+known_hosts                          <span class="g">●</span>          <span class="g">●</span></div><div class="box"><span class="t">Timeline <em>00:00 → now</em></span>
+<span class="dim">       00    04    08    12    16</span>
+ssh    <span class="faint">·····</span><span class="g">▂▃▅▃▂▂▃▅▃▂▂▃</span><span class="g">▂▃</span>
+agent  <span class="faint">·····</span><span class="g">▅</span><span class="faint">·············</span>
+git    <span class="faint">·······</span><span class="g">▂▂▃▂▂▃▂▂▂▂</span><span class="faint">·</span>
+Claude <span class="faint">·················</span><span class="y">▌</span>
+python <span class="faint">·················</span><span class="r">█</span>
+
+<span class="r b">python3</span> <span class="dim">pid 81902</span>
+  path  /usr/local/bin/python3.12
+  args  <span class="r">-c "import os;open(os.path.expanduser(…</span>
+  parent launchd <span class="dim">(no app, no terminal)</span>
+  sig   <span class="r">unsigned</span>
+  net   <span class="dim">open LuLu to check outbound ↗</span></div></div><div class="keys"><b>⏎</b> app details  <b>k</b> kill process  <b>w</b> watch folder (alert on next touch)  <b>r</b> range  <b>e</b> export  <b>esc</b> back</div></div></div>
+
+<!-- ============ 5 EXPORT ============ -->
+<h2 id="export">5 · Export for an LLM <small>press e</small></h2>
+<p class="cap">Pick a scope and get a tidy file: a plain-English summary on top, then the raw events. Paste it into Claude or any LLM and ask "anything weird here?" Also: <span class="dim">JSONL</span> for scripts, <span class="dim">CSV</span> for spreadsheets.</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag — 132×38</b></div>
+<div class="tty stack"><div class="under"><div class="top"><span class="logo">filemag</span><span class="tabs"><span>1 overview</span><span>2 trace</span><span class="on">3 apps</span><span>4 folders</span><span class="on">5 export</span></span><span class="sp"></span></div><div class="box"><span class="t">Events</span>
+14:32:07.412  Claude Code    node → Write        WRITE  ~/projects/filemag/src/collector/eslogger.rs
+14:32:07.398  Claude Code    node → Write        NEW    ~/projects/filemag/src/collector/eslogger.rs.tmp
+14:32:06.977  Claude Code    zsh → cargo         WRITE  ~/projects/filemag/target/debug/.fingerprint/…
+14:32:05.210  Claude Code    zsh → git           WRITE  ~/projects/filemag/.git/index
+14:32:05.204  Claude Code    zsh → git           MV     ~/projects/filemag/.git/index.lock → index
+14:32:01.006  Claude Code    zsh → rm            DEL    ~/projects/filemag/mocks/old.html
+14:31:58.553  Claude Code    node                WRITE  ~/.claude/projects/…
+14:31:44.120  Claude Code    zsh → npm           NEW    ~/projects/filemag/node_modules/.package-lock.json
+14:31:44.090  Claude Code    zsh → npm           NEW    ~/projects/filemag/node_modules/…
+14:30:11.731  Claude Code    zsh → cat           READ   ~/.ssh/config
+14:29:02.448  Claude Code    node → Edit         WRITE  ~/projects/filemag/PLAN.md
+14:28:40.003  Claude Code    node → rg           READ   ~/projects/filemag/.env
+14:27:12.551  Claude Code    node → rg           READ   ~/projects/filemag/src/main.rs
+14:27:12.550  Claude Code    node → rg           READ   ~/projects/filemag/src/lib.rs
+14:25:00.000  Claude Code    zsh → cargo         WRITE  ~/projects/filemag/target/…
+14:24:31.100  Claude Code    zsh → git           READ   ~/projects/filemag/.git/HEAD
+14:24:31.099  Claude Code    zsh → git           READ   ~/projects/filemag/.git/config
+14:23:05.870  Claude Code    node                WRITE  ~/.claude/…
+</div></div><div class="overlay"><div class="modal"><span class="cl b">Export</span>
+<span class="dim">scope   </span> <span class="sel">● app: Claude Code</span>
+<span class="dim">        </span> ○ folder   ○ everything   ○ sensitive only
+<span class="dim">since   </span> [ 1h 27m ▾ ]  <span class="dim">(whole session)</span>
+<span class="dim">format  </span> <span class="cl">● Markdown for LLMs</span>   ○ JSONL   ○ CSV
+<span class="dim">options </span> <span class="g">[x]</span> fold repeats   <span class="g">[x]</span> hide build dirs   <span class="dim">[ ]</span> redact home path
+<span class="dim">to      </span> ~/filemag-exports/2026-12-13_claude-code.md   <span class="g">+ clipboard</span>
+
+<span class="dim">── preview ────────────────────────────────────────────────────────</span>
+<span class="m"># filemag report: Claude Code</span>
+<span class="dim">13:05 → 14:32 on 2026-12-13 · macOS 27.2 · project ~/projects/filemag</span>
+
+<span class="m">## Summary</span>
+- 48,214 reads, 2,107 writes, 318 created, 6 deleted, 38 renamed
+- 97% of activity inside the project folder
+- <span class="r">Outside project:</span> read <span class="r">~/.ssh/config</span> (14:30, via `cat`),
+  read ~/projects/boop/README.md (14:11, via `rg`)
+- Read secrets-like file in project: `.env` (14:28, via `rg`)
+- Tools it ran: rg ×214, git ×38, rustc ×12, cargo, npm, cat, rm
+
+<span class="m">## Events</span>
+| time | via | op | path |
+|---|---|---|---|
+| 14:32:07 | node → Write | WRITE | src/collector/eslogger.rs |
+<span class="dim">… 1,186 more rows (folded from 50,683 events)</span>
+
+<span class="dim">⏎ save   c copy only   tab next field   esc cancel</span></div></div></div></div>
+
+<!-- ============ 6 GUARD ============ -->
+<h2 id="guard">6 · Guard mode (v2) <small>the LuLu part</small></h2>
+<p class="cap">Later, with our own signed Endpoint Security extension, filemag can stop an open before it happens and ask you, exactly like LuLu does for network connections. Rules are plain TOML you can read and share.</p>
+<div class="win"><div class="chrome"><i></i><i></i><i></i><b>sudo filemag guard — 132×24</b></div>
+<div class="tty stack"><div class="under"><div class="top"><span class="logo">filemag</span><span class="tabs"><span class="on">guard</span></span><span class="sp"></span><span class="g">●</span> guarding 9 paths · 14 rules</div><div class="box"><span class="t">Rules</span>
+<span class="g">allow</span>  ssh, ssh-agent, git          → ~/.ssh/**           read
+<span class="g">allow</span>  Claude Code                  → ~/projects/**       read, write
+<span class="y">ask  </span>  Claude Code                  → ~/**  (outside)     read
+<span class="r">deny </span>  * unsigned                   → ~/.ssh/**, ~/.aws/** any
+<span class="y">ask  </span>  *                            → ~/Documents/taxes/** any
+<span class="g">allow</span>  Google Chrome                → its own profile     any
+<span class="dim">…8 more</span>
+
+
+
+</div></div><div class="overlay"><div class="modal" style="border-color:var(--red)"><span class="r b">⚠  python3 wants to read ~/.ssh/id_ed25519</span>
+
+<span class="dim">process </span> /usr/local/bin/python3.12   <span class="r">unsigned</span>   pid 81902
+<span class="dim">started </span> by launchd, 40 s ago <span class="dim">(no terminal, no app)</span>
+<span class="dim">command </span> python3 -c "import os;open(os.path.expanduser('~/.ssh/id_…
+<span class="dim">history </span> never touched ~/.ssh before
+
+    <span class="pill pd"> d  Deny </span>    <span class="pill pc"> a  Allow once </span>    <span class="dim">[ </span>A<span class="dim"> always allow ]   [ </span>D<span class="dim"> always deny ]</span>
+
+<span class="dim">no answer in 30 s → deny (default, configurable)</span></div></div></div></div>
+
+<div class="notes">
+  <div class="note"><b>Attribution is the magic.</b> Raw events say <code>rg</code> or <code>cat</code>. filemag walks the process tree so they count as the app that launched them (Claude Code, Cursor…), and remembers that app's project folder.</div>
+  <div class="note"><b>Quiet by default.</b> Spotlight, Time Machine, caches and system daemons make ~90% of file events. They're hidden, counted in the header, and one key away.</div>
+  <div class="note"><b>Nothing leaves your Mac.</b> Local SQLite only, no network code at all, MIT licensed. Exports are files you choose to share.</div>
+</div>
+</div>
+</body>
+</html>

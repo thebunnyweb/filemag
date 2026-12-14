@@ -1,15 +1,32 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
 jobs:
   test:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: cargo clippy --all-targets --release --locked -- -D warnings
+      - name: Version flag
+        run: target/release/filemag --version
+      - name: Formula renders
+        run: scripts/render_formula.sh 0.0.0 "$(printf x | shasum -a 256 | cut -d' ' -f1)" | ruby -c

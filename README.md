@@ -27,17 +27,21 @@ Inspired by [LuLu](https://objective-see.org/products/lulu.html) (watching what 
 
 ## Install
 
-You need macOS 13 or later and [Rust](https://rustup.rs) (`brew install rustup`).
+You need macOS 13 or later.
 
 ```bash
-git clone https://github.com/thebunnyweb/filemag && cd filemag
+brew install thebunnyweb/tap/filemag
 ```
+
+It's one universal binary for Apple silicon and Intel, built by GitHub Actions from the tagged
+source. Upgrade with `brew upgrade filemag`, then run `sudo filemag install` again if you use the
+background recorder.
+
+Or build it yourself with [Rust](https://rustup.rs) (`brew install rustup`):
 
 ```bash
-cargo install --path .
+git clone https://github.com/thebunnyweb/filemag && cd filemag && cargo install --path .
 ```
-
-<!-- When the tap exists: brew install thebunnyweb/tap/filemag -->
 
 ## Try it without root
 

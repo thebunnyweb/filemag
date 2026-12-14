@@ -1,0 +1,20 @@
+# Changelog
+
+What changed in each version. `scripts/release.sh` needs a section for the version it
+releases, and the release workflow uses that section as the GitHub release notes.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-14
+
+First release.
+
+- Live terminal UI: overview, trace, app and folder screens; filter, pause, help.
+- Who touched what: agents, apps, terminal commands, background services, with noise hidden.
+- Sensitive paths (SSH keys, keychains, browser data, shell config) stand out.
+- Plain and quiet modes, recordings and replays.
+- History kept on this Mac for 7 days, with `filemag top`, `who`, `app`.
+- `filemag export` and the `e` key: Markdown for LLMs, JSONL, CSV.
+- Background recorder: `sudo filemag install` once, then `filemag` without sudo. Signed with a
+  certificate made on your Mac, so Full Disk Access survives upgrades.
+- `filemag status`, `sudo filemag uninstall`.

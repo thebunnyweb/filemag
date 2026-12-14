@@ -1,0 +1,179 @@
+# Push a tag like v0.2.0 (scripts/release.sh does it) and this:
+#   1. checks the tag matches Cargo.toml and the tests pass,
+#   2. builds one universal binary (Apple silicon + Intel), ad-hoc signed,
+#   3. publishes a GitHub release with the tarball and its checksum,
+#   4. updates Formula/filemag.rb in thebunnyweb/homebrew-tap,
+#   5. installs it with brew on a clean runner and runs `brew test`.
+# Step 4 needs the TAP_DEPLOY_KEY secret (see docs/RELEASING.md); without it the
+# release still happens and the job says how to update the tap by hand.
+name: release
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)release, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  TAP_REPO: thebunnyweb/homebrew-tap
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      asset: ${{ steps.pack.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Tag matches Cargo.toml
+        id: meta
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG but Cargo.toml says $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup component add clippy
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        run: |
+          cargo test --release --locked
+          cargo clippy --all-targets --release --locked -- -D warnings
+
+      - name: Build universal binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create -output dist/filemag \
+            target/aarch64-apple-darwin/release/filemag \
+            target/x86_64-apple-darwin/release/filemag
+          codesign --force --sign - --identifier dev.filemag.cli dist/filemag
+          lipo -info dist/filemag
+          dist/filemag --version
+
+      - name: Package
+        id: pack
+        run: |
+          asset="filemag-$TAG-macos-universal.tar.gz"
+          cp LICENSE README.md dist/
+          tar -C dist -czf "$asset" filemag LICENSE README.md
+          shasum -a 256 "$asset" | tee "$asset.sha256"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "$asset.sha256")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: filemag-*.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(awk -v v="${TAG#v}" '
+            /^## / { if (on) exit; on = index($0, "[" v "]") > 0; next }
+            on' CHANGELOG.md)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" filemag-*.tar.gz* --clobber
+          elif [ -n "$notes" ]; then
+            gh release create "$TAG" filemag-*.tar.gz* --title "filemag $TAG" --notes "$notes"
+          else
+            gh release create "$TAG" filemag-*.tar.gz* --title "filemag $TAG" --generate-notes
+          fi
+
+  tap:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Render formula
+        run: |
+          scripts/render_formula.sh "${{ needs.build.outputs.version }}" \
+            "${{ needs.build.outputs.sha256 }}" > filemag.rb
+          ruby -c filemag.rb
+          cat filemag.rb
+      - name: Push to the tap
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$TAP_DEPLOY_KEY" ]; then
+            echo "::warning::No TAP_DEPLOY_KEY secret: copy the formula above to $TAP_REPO as Formula/filemag.rb by hand."
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap -o IdentitiesOnly=yes"
+          git clone "git@github.com:$TAP_REPO.git" tap
+          cd tap
+          git checkout -B main
+          mkdir -p Formula
+          cp ../filemag.rb Formula/filemag.rb
+          git add Formula/filemag.rb
+          if git diff --cached --quiet; then echo "tap already up to date"; exit 0; fi
+          git -c user.name="filemag release bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "filemag ${{ needs.build.outputs.version }}"
+          git push origin main
+
+  verify:
+    needs: [build, tap]
+    runs-on: macos-latest
+    steps:
+      - name: brew install from the tap
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew tap "${TAP_REPO%/homebrew-tap}/tap"
+          brew install filemag
+          brew test filemag
+          v=$(filemag --version)
+          echo "$v"
+          [ "$v" = "filemag ${{ needs.build.outputs.version }}" ] || {
+            echo "::warning::brew installed '$v' (is TAP_DEPLOY_KEY set?)"; }

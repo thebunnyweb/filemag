@@ -95,7 +95,7 @@ filemag install / uninstall           # background recorder
 | M2 ✓ | TUI v1 | Overview + Live trace screens, filters, pause |
 | M3 ✓ | History | SQLite store, App and Folder views, `top` / `who` / `app` CLI |
 | M4 ✓ | Export | Markdown / JSONL / CSV, LLM-ready summary at the top |
-| M5 ◐ | Release | LaunchDaemon + local self-signed cert install flow, Homebrew tap, README + GIF, MIT |
+| M5 ◐ | Release | LaunchDaemon + local self-signed cert install flow, Homebrew tap + automated releases (tag → universal binary → GitHub release → tap), README + GIF, MIT |
 | M6 | Guard (stretch) | Only if signing is solved without money (see §9) |
 | M7 | Linux | fanotify/eBPF collector |
 

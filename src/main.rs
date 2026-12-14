@@ -40,6 +40,7 @@ background recorder (records history even with the UI closed):
   sudo filemag install             install or update it (see filemag status)
   sudo filemag uninstall           remove it (--purge also deletes the history)
   filemag status                   is it running, signed, recording?
+  filemag --version                print the version
 
 display:
   (default)         live terminal UI: overview and trace screens, ? for keys
@@ -188,6 +189,10 @@ fn parse_args(argv: Vec<String>) -> Result<Opts, String> {
             "--socket" => o.socket = value("--socket")?,
             "-h" | "--help" => {
                 println!("{HELP}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("filemag {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             other => return Err(format!("unknown option {other} (try --help)")),

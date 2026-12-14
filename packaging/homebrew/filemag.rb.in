@@ -4,7 +4,6 @@ class Filemag < Formula
   desc "See which app touches which file on your Mac"
   homepage "https://github.com/thebunnyweb/filemag"
   url "https://github.com/thebunnyweb/filemag/releases/download/v@VERSION@/filemag-v@VERSION@-macos-universal.tar.gz"
-  version "@VERSION@"
   sha256 "@SHA256@"
   license "MIT"
 

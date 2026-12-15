@@ -3,7 +3,9 @@
 #   2. builds one universal binary (Apple silicon + Intel), ad-hoc signed,
 #   3. publishes a GitHub release with the tarball and its checksum,
 #   4. updates Formula/filemag.rb in thebunnyweb/homebrew-tap,
-#   5. installs it with brew on a clean runner and runs `brew test`.
+#   5. installs it with brew on a clean runner and runs `brew test`,
+#   6. adds Linux binaries (experimental): runs on its own after step 3, and a
+#      failure there never holds up the macOS release or the tap.
 # Step 4 needs the TAP_DEPLOY_KEY secret (see docs/RELEASING.md); without it the
 # release still happens and the job says how to update the tap by hand.
 name: release
@@ -98,40 +100,8 @@ jobs:
           path: filemag-*.tar.gz*
           if-no-files-found: error
 
-  # Linux binaries, built on the oldest supported Ubuntu so they run on older glibc too.
-  linux:
-    strategy:
-      matrix:
-        include:
-          - { arch: x86_64, runner: ubuntu-22.04 }
-          - { arch: aarch64, runner: ubuntu-22.04-arm }
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - name: Test
-        run: |
-          cargo test --release --locked
-          sudo -E env "PATH=$PATH" cargo test --release --locked -- --ignored sees_file_events
-      - name: Package
-        run: |
-          cargo build --release --locked
-          target/release/filemag --version
-          asset="filemag-$TAG-linux-${{ matrix.arch }}.tar.gz"
-          mkdir -p dist && cp target/release/filemag LICENSE README.md dist/
-          tar -C dist -czf "$asset" filemag LICENSE README.md
-          sha256sum "$asset" | tee "$asset.sha256"
-          # A copy without the version, for releases/latest/download/ links.
-          cp "$asset" "filemag-linux-${{ matrix.arch }}.tar.gz"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist-linux-${{ matrix.arch }}
-          path: filemag-*.tar.gz*
-          if-no-files-found: error
-
   publish:
-    needs: [build, linux]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,8 +111,7 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: dist*
-          merge-multiple: true
+          name: dist
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,3 +179,39 @@ jobs:
           echo "$v"
           [ "$v" = "filemag ${{ needs.build.outputs.version }}" ] || {
             echo "::warning::brew installed '$v' (is TAP_DEPLOY_KEY set?)"; }
+
+  # Linux (experimental): built on the oldest supported Ubuntu so the binaries run
+  # on older glibc too, then added to the release. Never blocks the macOS release.
+  linux:
+    needs: publish
+    continue-on-error: true
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Test
+        run: |
+          cargo test --release --locked
+          sudo -E env "PATH=$PATH" cargo test --release --locked -- --ignored --nocapture sees_file_events
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo build --release --locked
+          target/release/filemag --version
+          asset="filemag-$TAG-linux-${{ matrix.arch }}.tar.gz"
+          mkdir -p dist && cp target/release/filemag LICENSE README.md dist/
+          tar -C dist -czf "$asset" filemag LICENSE README.md
+          sha256sum "$asset" | tee "$asset.sha256"
+          # A copy without the version, for releases/latest/download/ links.
+          cp "$asset" "filemag-linux-${{ matrix.arch }}.tar.gz"
+          gh release upload "$TAG" "$asset" "$asset.sha256" "filemag-linux-${{ matrix.arch }}.tar.gz" --clobber

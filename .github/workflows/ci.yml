@@ -30,8 +30,10 @@ jobs:
         run: target/release/filemag --version
       - name: Formula renders
         run: scripts/render_formula.sh 0.0.0 "$(printf x | shasum -a 256 | cut -d' ' -f1)" | ruby -c
+  # Experimental: reports how Linux is doing without failing the build.
   linux:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add clippy

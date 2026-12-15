@@ -57,8 +57,10 @@
     <pre class="cmd"><code>git clone https://github.com/thebunnyweb/filemag
 cd filemag
 cargo install --path .</code></pre>
-    <h3>Linux</h3>
-    <p>You need Linux 5.17 or later (Ubuntu 22.04+, Fedora 36+, Debian 12+). Each
+    <h3>Linux (experimental)</h3>
+    <p>Linux support is new and hasn't been tested on real machines yet: expect rough edges, and
+      please <a href="https://github.com/thebunnyweb/filemag/issues">open an issue</a> with what you see.
+      You need Linux 5.17 or later (Ubuntu 22.04+, Fedora 36+, Debian 12+). Each
       <a href="https://github.com/thebunnyweb/filemag/releases">release</a> has x86_64 and arm64 binaries:</p>
     <pre class="cmd"><code>curl -fsSL https://github.com/thebunnyweb/filemag/releases/latest/download/filemag-linux-$(uname -m).tar.gz | tar -xz filemag
 sudo install filemag /usr/local/bin/</code></pre>
@@ -217,7 +219,7 @@ brew uninstall filemag</code></pre>
 
     <h2 id="limits">Limits</h2>
     <ul>
-      <li><strong>Linux is newer</strong> and tested on fewer setups than macOS.</li>
+      <li><strong>Linux is experimental:</strong> built and type-checked, not yet tested on real machines.</li>
       <li><strong>Watch-only.</strong> Blocking a file open needs Apple's paid Endpoint Security
         entitlement.</li>
       <li><strong>Process tree:</strong> a process that started before filemag may show under its

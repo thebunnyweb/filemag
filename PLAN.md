@@ -97,7 +97,7 @@ filemag install / uninstall           # background recorder
 | M4 ✓ | Export | Markdown / JSONL / CSV, LLM-ready summary at the top |
 | M5 ◐ | Release | LaunchDaemon + local self-signed cert install flow, Homebrew tap + automated releases (tag → universal binary → GitHub release → tap), README + GIF, MIT |
 | M6 ◐ | Cost per app | Disk bytes read/written and CPU % per app next to its file events, in the UI, history and exports; filemag's own overhead (filemag + eslogger CPU) in the header. Documented per-process stats only (`proc_pid_rusage`, `proc_pidinfo`), no private APIs, Intel and Apple silicon. Not a system CPU/GPU monitor (see M6 notes) |
-| M7 ◐ | Linux | fanotify + proc connector collector, same UI, history and exports (see M7 notes) |
+| M7 ◐ | Linux (experimental) | fanotify + proc connector collector, same UI, history and exports (see M7 notes) |
 
 **Dropped: Guard.** Blocking a file open before it happens ("python3 wants to read
 ~/.ssh/id_ed25519: allow / deny") needs Apple's Endpoint Security entitlement, which needs a paid

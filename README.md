@@ -1,6 +1,6 @@
 # filemag
 
-**See which app touches which file on your Mac (or Linux box).** A terminal monitor for file activity: what
+**See which app touches which file on your Mac.** A terminal monitor for file activity: what
 Claude Code, Cursor, your browser or a stray script reads, writes, creates, renames and
 deletes, as it happens. It flags the sensitive files (keys, tokens, keychains, `.env`) and
 keeps a week of history you can question or export for an LLM.
@@ -47,8 +47,10 @@ Or build it yourself with [Rust](https://rustup.rs) (`brew install rustup`):
 git clone https://github.com/thebunnyweb/filemag && cd filemag && cargo install --path .
 ```
 
-### Linux
+### Linux (experimental)
 
+Linux support is new and hasn't been tested on real machines yet: expect rough edges, and
+please [open an issue](https://github.com/thebunnyweb/filemag/issues) with what you see.
 You need Linux 5.17 or later (Ubuntu 22.04+, Fedora 36+, Debian 12+) and root. Each
 [release](https://github.com/thebunnyweb/filemag/releases) has x86_64 and arm64 binaries:
 
@@ -196,7 +198,7 @@ This removes the recorder, its certificate and its log, and keeps your history u
 
 ## Limits
 
-- **Linux is newer** and tested on fewer setups than macOS. Kernels before 5.17 show a rename as
+- **Linux is experimental:** built and type-checked, not yet tested on real machines. Kernels before 5.17 show a rename as
   a pair of events only when both halves arrive together.
 - **Watch-only.** Blocking a file open needs Apple's paid Endpoint Security entitlement.
 - **Process tree:** filemag sees exec, fork and exit, but a process that started before filemag

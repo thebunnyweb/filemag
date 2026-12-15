@@ -1,6 +1,7 @@
 //! The background recorder and the socket the UI reads from.
 //!
-//! `filemag daemon` runs as root under launchd: it starts eslogger, saves history,
+//! `filemag daemon` runs as root under launchd (macOS) or systemd (Linux): it starts
+//! the collector (eslogger, or fanotify on Linux), saves history,
 //! and copies every raw event line to whoever is connected to the socket. The UI
 //! connects as you, with no sudo, and runs its own engine on the same lines, so
 //! everything (noise toggle, filters, attribution) works the same as a direct run.
@@ -17,8 +18,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SOCKET: &str = "/var/run/filemag.sock";
-/// macOS's `admin` group: people who can use sudo may watch.
-const ADMIN_GID: u32 = 80;
+/// The group of people who can use sudo may watch: `admin` on macOS,
+/// `sudo` or `wheel` on Linux. None: root only.
+fn watchers_gid() -> Option<u32> {
+    if cfg!(target_os = "macos") {
+        return Some(80);
+    }
+    ["sudo", "wheel", "admin"].iter().find_map(|g| {
+        let name = std::ffi::CString::new(*g).ok()?;
+        let gr = unsafe { libc::getgrnam(name.as_ptr()) };
+        (!gr.is_null()).then(|| unsafe { (*gr).gr_gid })
+    })
+}
 /// Lines a slow client may fall behind before it's dropped.
 const BACKLOG: usize = 50_000;
 
@@ -58,7 +69,7 @@ impl Broadcast {
         let listener = UnixListener::bind(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
         if crate::sys::is_root() {
-            std::os::unix::fs::chown(path, Some(0), Some(ADMIN_GID))?;
+            std::os::unix::fs::chown(path, Some(0), Some(watchers_gid().unwrap_or(0)))?;
         }
         let b = Broadcast { clients: Arc::new(Mutex::new(Vec::new())) };
         let clients = Arc::clone(&b.clients);

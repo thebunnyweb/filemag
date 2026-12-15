@@ -57,6 +57,16 @@
     <pre class="cmd"><code>git clone https://github.com/thebunnyweb/filemag
 cd filemag
 cargo install --path .</code></pre>
+    <h3>Linux</h3>
+    <p>You need Linux 5.17 or later (Ubuntu 22.04+, Fedora 36+, Debian 12+). Each
+      <a href="https://github.com/thebunnyweb/filemag/releases">release</a> has x86_64 and arm64 binaries:</p>
+    <pre class="cmd"><code>curl -fsSL https://github.com/thebunnyweb/filemag/releases/latest/download/filemag-linux-$(uname -m).tar.gz | tar -xz filemag
+sudo install filemag /usr/local/bin/</code></pre>
+    <p>The rest of this guide works the same, with three differences. Events come from the kernel's
+      fanotify and process connector, so there's no Full Disk Access step. A read or write shows up
+      when the file is closed. Apps are named by where they're installed (<code>/usr/lib/firefox</code>
+      is <code>firefox</code>). <code>sudo filemag install</code> sets up a systemd service, and
+      history goes to <code>~/.local/share/filemag/</code>.</p>
 
     <h2 id="try">Try it without root</h2>
     <p>filemag can replay a recording instead of watching live. The repo ships a script that
@@ -207,7 +217,7 @@ brew uninstall filemag</code></pre>
 
     <h2 id="limits">Limits</h2>
     <ul>
-      <li><strong>macOS only for now.</strong> Linux (fanotify/eBPF) is on the list.</li>
+      <li><strong>Linux is newer</strong> and tested on fewer setups than macOS.</li>
       <li><strong>Watch-only.</strong> Blocking a file open needs Apple's paid Endpoint Security
         entitlement.</li>
       <li><strong>Process tree:</strong> a process that started before filemag may show under its

@@ -10,6 +10,7 @@ use ratatui::Frame;
 
 use super::{Screen, Shared, Source, Ui};
 use crate::event::Op;
+use crate::sys;
 use crate::live::{AppStat, Row};
 use crate::output::{app_color, commas, fit, fit_left, op_color, shorten};
 
@@ -99,9 +100,9 @@ fn header(f: &mut Frame, area: Rect, s: &Shared, ui: &Ui) {
     match (ui.source, s.done) {
         (Source::Eslogger, false) => {
             right.push(Span::styled("● ", st(GREEN)));
-            right.push(Span::styled("live · eslogger", st(FG)));
+            right.push(Span::styled(format!("live · {}", sys::SOURCE), st(FG)));
         }
-        (Source::Eslogger, true) => right.push(Span::styled("■ eslogger stopped", st(RED))),
+        (Source::Eslogger, true) => right.push(Span::styled(format!("■ {} stopped", sys::SOURCE), st(RED))),
         (Source::Daemon, false) => {
             right.push(Span::styled("● ", st(GREEN)));
             right.push(Span::styled("live · recorder", st(FG)));
@@ -130,7 +131,7 @@ fn header(f: &mut Frame, area: Rect, s: &Shared, ui: &Ui) {
         stats += &format!(" · cpu {c:.1}%");
     }
     if let Some(c) = ui.stats.es_cpu {
-        stats += &format!(" · eslogger {c:.1}%");
+        stats += &format!(" · {} {c:.1}%", sys::SOURCE);
     }
     if let (Source::Daemon, Some((own, secs))) = (ui.source, s.live.own_now) {
         stats += &format!(" · recorder {:.1}%", own.cpu_pct(secs));

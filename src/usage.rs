@@ -152,6 +152,11 @@ pub fn with_samples(events: Box<dyn BufRead + Send>) -> Box<dyn BufRead + Send> 
     });
 
     std::thread::spawn(move || sample_loop(tx, done));
+    lines_reader(rx)
+}
+
+/// Lines sent on a channel, read as one stream; ends when every sender is gone.
+pub fn lines_reader(rx: Receiver<String>) -> Box<dyn BufRead + Send> {
     Box::new(BufReader::with_capacity(1 << 20, Lines { rx, buf: Vec::new(), pos: 0 }))
 }
 

@@ -98,8 +98,40 @@ jobs:
           path: filemag-*.tar.gz*
           if-no-files-found: error
 
+  # Linux binaries, built on the oldest supported Ubuntu so they run on older glibc too.
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Test
+        run: |
+          cargo test --release --locked
+          sudo -E env "PATH=$PATH" cargo test --release --locked -- --ignored sees_file_events
+      - name: Package
+        run: |
+          cargo build --release --locked
+          target/release/filemag --version
+          asset="filemag-$TAG-linux-${{ matrix.arch }}.tar.gz"
+          mkdir -p dist && cp target/release/filemag LICENSE README.md dist/
+          tar -C dist -czf "$asset" filemag LICENSE README.md
+          sha256sum "$asset" | tee "$asset.sha256"
+          # A copy without the version, for releases/latest/download/ links.
+          cp "$asset" "filemag-linux-${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: filemag-*.tar.gz*
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -109,7 +141,8 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
-          name: dist
+          pattern: dist*
+          merge-multiple: true
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -48,9 +48,14 @@ CREATE TABLE IF NOT EXISTS costs (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 ";
 
-/// `~/Library/Application Support/filemag/history.db` for the real user.
+/// The real user's history file: `~/Library/Application Support/filemag/history.db`
+/// on macOS, `~/.local/share/filemag/history.db` on Linux.
 pub fn default_path(home: &str) -> PathBuf {
-    Path::new(home).join("Library/Application Support/filemag/history.db")
+    if cfg!(target_os = "macos") {
+        Path::new(home).join("Library/Application Support/filemag/history.db")
+    } else {
+        Path::new(home).join(".local/share/filemag/history.db")
+    }
 }
 
 /// One event (or a repeat of it) for the writer thread.

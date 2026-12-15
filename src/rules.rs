@@ -50,16 +50,62 @@ pub fn agent_name(exe: &str, args: &[String]) -> Option<&'static str> {
 
 /// The outermost `.app` bundle in a path:
 /// "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/…" -> "Claude".
+/// On Linux, apps have no bundles: see [`linux_app`].
 pub fn app_bundle(exe: &str) -> Option<&str> {
-    let i = exe.find(".app/")?;
-    let start = exe[..i].rfind('/').map(|j| j + 1).unwrap_or(0);
-    Some(&exe[start..i])
+    if let Some(i) = exe.find(".app/") {
+        let start = exe[..i].rfind('/').map(|j| j + 1).unwrap_or(0);
+        return Some(&exe[start..i]);
+    }
+    if cfg!(target_os = "linux") {
+        linux_app(exe)
+    } else {
+        None
+    }
+}
+
+/// A Linux app's name from where it's installed: a terminal by its program
+/// name, else the folder it lives in: /usr/lib/firefox/firefox -> "firefox",
+/// /opt/google/chrome/chrome -> "chrome", /usr/share/code/code -> "code",
+/// /snap/spotify/… -> "spotify".
+pub fn linux_app(exe: &str) -> Option<&str> {
+    let base = basename(exe);
+    if TERMINALS.contains(&base) {
+        return Some(base);
+    }
+    // Folders under /usr/lib and /usr/share that hold libraries, not apps.
+    const NOT_APPS: &[&str] = &[
+        "systemd", "jvm", "x86_64-linux-gnu", "aarch64-linux-gnu", "gcc", "llvm", "python3", "python3.12",
+        "node_modules", "dbus-1.0", "polkit-1", "udisks2", "gvfs", "gnome-settings-daemon", "tracker3",
+        "evolution-data-server", "xorg", "xdg-desktop-portal", "at-spi2-core", "bluetooth", "cups", "snapd",
+        "apt", "dpkg", "git-core", "openssh", "ibus", "fwupd", "colord", "packagekit", "NetworkManager",
+    ];
+    const VENDORS: &[&str] = &["google", "microsoft", "brave.com", "jetbrains", "vivaldi"];
+    for root in ["/opt/", "/snap/", "/usr/lib/", "/usr/lib64/", "/usr/share/", "/usr/local/lib/"] {
+        let Some(rest) = exe.strip_prefix(root) else { continue };
+        let mut parts = rest.split('/');
+        let mut dir = parts.next()?;
+        if VENDORS.contains(&dir) {
+            dir = parts.next()?;
+        }
+        let under = parts.next().is_some(); // a folder, not a file right in root
+        let libish = dir.starts_with("python") || dir.starts_with("perl") || dir.starts_with("ruby") || dir.starts_with("lib");
+        if under && !dir.is_empty() && !NOT_APPS.contains(&dir) && !libish {
+            return Some(dir);
+        }
+        return None;
+    }
+    None
 }
 
 /// Terminal apps. What runs inside them is named by the command, not the
 /// terminal: "sandbox via Ghostty", not "Ghostty".
-const TERMINALS: &[&str] =
-    &["Ghostty", "Terminal", "iTerm", "iTerm2", "WezTerm", "Alacritty", "kitty", "Warp", "Hyper", "Tabby", "Rio"];
+const TERMINALS: &[&str] = &[
+    "Ghostty", "Terminal", "iTerm", "iTerm2", "WezTerm", "Alacritty", "kitty", "Warp", "Hyper", "Tabby", "Rio",
+    // Linux, by program name.
+    "gnome-terminal-server", "konsole", "xterm", "uxterm", "alacritty", "wezterm-gui", "ghostty", "foot",
+    "tilix", "terminator", "xfce4-terminal", "kgx", "ptyxis", "lxterminal", "mate-terminal", "qterminal",
+    "urxvt", "st", "warp-terminal", "tabby", "rio", "contour", "cool-retro-term",
+];
 
 const SHELLS: &[&str] = &["zsh", "bash", "sh", "fish", "nu", "dash", "tcsh", "csh", "ksh", "-zsh", "-bash"];
 
@@ -152,6 +198,17 @@ const NOISE_PROCS: &[&str] = &[
     "UserEventAgent", "kernel_task", "filecoordinationd", "iconservicesagent", "iconservicesd",
     "apfsd", "systemstats", "powerd", "symptomsd", "analyticsd", "rapportd", "sharingd", "locationd",
     "ReportCrash", "deleted", "spindump", "sandboxd", "amfid", "securityd", "configd", "mDNSResponder",
+    // Linux
+    "systemd", "systemd-journald", "systemd-udevd", "systemd-logind", "systemd-resolved", "systemd-oomd",
+    "systemd-timesyncd", "systemd-networkd", "systemd-userdbd", "systemd-tmpfiles", "dbus-daemon",
+    "dbus-broker", "dbus-broker-launch", "udisksd", "polkitd", "NetworkManager", "ModemManager",
+    "wpa_supplicant", "accounts-daemon", "rsyslogd", "cron", "crond", "anacron", "irqbalance", "thermald",
+    "upowerd", "fwupd", "colord", "avahi-daemon", "cupsd", "cups-browsed", "packagekitd", "snapd",
+    "tracker-miner-fs-3", "tracker-extract-3", "baloo_file", "baloo_file_extractor", "localsearch-3",
+    "gvfsd", "gvfsd-fuse", "gvfsd-metadata", "gvfs-udisks2-volume-monitor", "xdg-document-portal",
+    "xdg-desktop-portal", "xdg-permission-store", "pipewire", "wireplumber", "pipewire-pulse", "pulseaudio",
+    "at-spi2-registryd", "at-spi-bus-launcher", "ibus-daemon", "fprintd", "bluetoothd", "unattended-upgr",
+    "kworker", "ksoftirqd", "auditd", "chronyd", "ntpd", "sshd", "agetty", "login", "containerd",
 ];
 
 /// Where Apple's own background processes live. (Not /System/Applications:
@@ -170,7 +227,7 @@ const SYSTEM_KEEP: &[&str] = &["Finder"];
 
 /// Is the app (the thing we attributed the event to) a system background process?
 pub fn is_noise_app(app_exe: &str, app_name: &str) -> bool {
-    if SYSTEM_KEEP.contains(&app_name) {
+    if SYSTEM_KEEP.contains(&app_name) || is_terminal(app_name) {
         return false;
     }
     NOISE_PROCS.contains(&basename(app_exe)) || SYSTEM_PREFIXES.iter().any(|p| app_exe.starts_with(p))
@@ -187,6 +244,17 @@ const NOISE_ANY: &[&str] = &[
     "/private/var/vm/",
     "/Library/Caches/",
     "/.vol/",
+    // Linux
+    "/proc/",
+    "/sys/",
+    "/run/",
+    "/var/cache/",
+    "/var/lib/systemd/",
+    "/var/log/journal/",
+    "/var/lib/apt/lists/",
+    "/var/lib/dpkg/",
+    "/var/lib/flatpak/",
+    "/snap/",
 ];
 
 /// Paths where reads are noise (loading libraries, app resources, config) but
@@ -209,6 +277,14 @@ const NOISE_READS: &[&str] = &[
     "/bin/",
     "/sbin/",
     "/usr/bin/",
+    // Linux
+    "/lib/",
+    "/lib64/",
+    "/usr/lib64/",
+    "/usr/local/share/",
+    "/usr/sbin/",
+    "/nix/store/",
+    "/var/lib/snapd/",
 ];
 
 /// Reads under these, anywhere, are a runtime loading its own code
@@ -236,9 +312,27 @@ const HOME_NOISE_ANY: &[&str] = &[
     "/Library/Saved Application State/",
     "/Library/HTTPStorages/",
     "/Library/WebKit/",
+    // Linux
+    "/.cache/",
+    "/.local/share/recently-used.xbel",
+    "/.local/share/gvfs-metadata/",
+    "/.local/state/wireplumber/",
 ];
 
-const HOME_NOISE_READS: &[&str] = &["/Library/Preferences/", "/Library/Fonts/"];
+const HOME_NOISE_READS: &[&str] = &[
+    "/Library/Preferences/",
+    "/Library/Fonts/",
+    // Linux
+    "/.local/share/fonts/",
+    "/.fonts/",
+    "/.local/share/icons/",
+    "/.icons/",
+    "/.config/fontconfig/",
+    "/.config/dconf/",
+    "/.config/gtk-3.0/",
+    "/.config/gtk-4.0/",
+    "/.local/share/mime/",
+];
 
 pub fn is_noise_path(path: &str, op: Op, home: &str) -> bool {
     if path == "/" || path.ends_with("/.DS_Store") {
@@ -249,6 +343,10 @@ pub fn is_noise_path(path: &str, op: Op, home: &str) -> bool {
     }
     let reading = matches!(op, Op::Read | Op::List);
     if reading && NOISE_READS.iter().any(|p| path.starts_with(p)) {
+        return true;
+    }
+    // Linux apps installed in /opt load their own files from there.
+    if reading && cfg!(target_os = "linux") && path.starts_with("/opt/") {
         return true;
     }
     if reading && RUNTIME_READS.iter().any(|p| path.contains(p)) {
@@ -275,9 +373,11 @@ pub fn is_own_data(path: &str, app: &str, home: &str) -> bool {
     let dot = app.to_ascii_lowercase().replace(' ', "");
     let alias = match app {
         "Claude Code" => under("/.claude") || rest.starts_with("/.claude.json"),
-        "Visual Studio Code" => support("Code") || under("/.vscode"),
-        "Cursor" => under("/.cursor"),
+        "Visual Studio Code" | "code" => support("Code") || under("/.vscode") || under("/.config/Code"),
+        "Cursor" | "cursor" => under("/.cursor") || under("/.config/Cursor"),
         "Google Chrome" => support("Google/Chrome"),
+        "chrome" => under("/.config/google-chrome"),
+        "firefox" | "thunderbird" => under("/.mozilla") || under("/.thunderbird") || under("/snap/firefox"),
         "Codex" => under("/.codex"),
         "Gemini CLI" => under("/.gemini"),
         _ => false,
@@ -304,6 +404,14 @@ const SENSITIVE_HOME: &[(&str, &str)] = &[
     ("/Library/Application Support/Google/Chrome/", "chrome profile"),
     ("/Library/Application Support/Firefox/", "firefox profile"),
     ("/Library/Safari/", "safari data"),
+    // Linux
+    ("/.mozilla/firefox/", "firefox profile"),
+    ("/.config/google-chrome/", "chrome profile"),
+    ("/.config/chromium/", "chromium profile"),
+    ("/.config/BraveSoftware/", "brave profile"),
+    ("/.local/share/keyrings/", "keyring"),
+    ("/.password-store/", "pass store"),
+    ("/.thunderbird/", "mail"),
 ];
 
 /// System-wide places that hold secrets, outside any home folder. Apple's
@@ -315,6 +423,13 @@ const SENSITIVE_SYSTEM: &[(&str, &str)] = &[
     ("/private/var/db/sudo/", "sudo state"),
     ("/private/etc/sudoers", "sudoers"),
     ("/private/etc/master.passwd", "password hashes"),
+    // Linux
+    ("/etc/shadow", "password hashes"),
+    ("/etc/gshadow", "group passwords"),
+    ("/etc/sudoers", "sudoers"),
+    ("/etc/ssh/ssh_host_", "ssh host keys"),
+    ("/var/lib/sudo/", "sudo state"),
+    ("/root/.ssh/", "root's ssh keys"),
 ];
 
 /// Why a path is sensitive, if it is.
@@ -421,6 +536,8 @@ mod tests {
         assert!(is_own_data("/Users/x/.claude/projects/a.jsonl", "Claude Code", h));
         assert!(!is_own_data("/Users/x/.claude/projects/a.jsonl", "Cursor", h));
         assert!(!is_own_data("/Users/x/Library/Application Support/Firefox2/a", "Firefox", h));
+        assert!(is_own_data("/home/x/.config/Code/User/settings.json", "code", "/home/x"));
+        assert!(is_own_data("/home/x/.mozilla/firefox/p/places.sqlite", "firefox", "/home/x"));
     }
 
     #[test]
@@ -449,5 +566,24 @@ mod tests {
         assert_eq!(sensitive("/Users/x/projects/app/src/main.rs", "/Users/x"), None);
         assert!(expected_sensitive("ssh keys", "Terminal", "ssh"));
         assert!(!expected_sensitive("ssh keys", "Claude Code", "cat"));
+    }
+
+    #[test]
+    fn linux_apps_by_folder() {
+        assert_eq!(linux_app("/usr/lib/firefox/firefox"), Some("firefox"));
+        assert_eq!(linux_app("/opt/google/chrome/chrome"), Some("chrome"));
+        assert_eq!(linux_app("/usr/share/code/code"), Some("code"));
+        assert_eq!(linux_app("/snap/spotify/80/usr/share/spotify/spotify"), Some("spotify"));
+        assert_eq!(linux_app("/usr/libexec/gnome-terminal-server"), Some("gnome-terminal-server"));
+        assert_eq!(linux_app("/usr/bin/kitty"), Some("kitty"));
+        assert_eq!(linux_app("/usr/lib/systemd/systemd-journald"), None);
+        assert_eq!(linux_app("/usr/lib/python3/dist-packages/x"), None);
+        assert_eq!(linux_app("/usr/bin/git"), None);
+        assert!(is_noise_app("/usr/lib/systemd/systemd-udevd", "systemd-udevd"));
+        assert!(!is_noise_app("/usr/libexec/gnome-terminal-server", "gnome-terminal-server"));
+        assert_eq!(sensitive("/etc/shadow", "/home/x"), Some("password hashes"));
+        assert_eq!(sensitive("/home/x/.local/share/keyrings/login.keyring", "/home/x"), Some("keyring"));
+        assert!(is_noise_path("/home/x/.cache/thumbnails/a.png", Op::Write, "/home/x"));
+        assert!(is_noise_path("/proc/self/stat", Op::Read, "/home/x"));
     }
 }

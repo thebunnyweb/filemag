@@ -1,6 +1,6 @@
 # filemag
 
-**See which app touches which file on your Mac.** A terminal monitor for file activity: what
+**See which app touches which file on your Mac (or Linux box).** A terminal monitor for file activity: what
 Claude Code, Cursor, your browser or a stray script reads, writes, creates, renames and
 deletes, as it happens. It flags the sensitive files (keys, tokens, keychains, `.env`) and
 keeps a week of history you can question or export for an LLM.
@@ -29,6 +29,8 @@ Website and guide: **[thebunnyweb.github.io/filemag](https://thebunnyweb.github.
 
 ## Install
 
+### macOS
+
 You need macOS 13 or later.
 
 ```bash
@@ -44,6 +46,31 @@ Or build it yourself with [Rust](https://rustup.rs) (`brew install rustup`):
 ```bash
 git clone https://github.com/thebunnyweb/filemag && cd filemag && cargo install --path .
 ```
+
+### Linux
+
+You need Linux 5.17 or later (Ubuntu 22.04+, Fedora 36+, Debian 12+) and root. Each
+[release](https://github.com/thebunnyweb/filemag/releases) has x86_64 and arm64 binaries:
+
+```bash
+curl -fsSL https://github.com/thebunnyweb/filemag/releases/latest/download/filemag-linux-$(uname -m).tar.gz | tar -xz filemag && sudo install filemag /usr/local/bin/
+```
+
+Or build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` or `gcc`):
+`cargo install --path .` in a clone.
+
+Then `sudo filemag` watches live, and `sudo filemag install` sets up
+the background recorder as a systemd service (`filemag.service`), so plain `filemag` works as
+you after that. History goes to `~/.local/share/filemag/`. Everything below works the same on
+both systems, with these differences:
+
+- **Events come from fanotify** (file reads, writes, creates, deletes, renames on every real
+  filesystem) and the kernel's process connector (exec, fork, exit). No Full Disk Access step.
+- **A read or write shows up when the file is closed**, because that's when the kernel tells
+  which it was. A WRITE always means the file was opened for writing.
+- **Apps are named by where they're installed** (`/usr/lib/firefox/…` is `firefox`,
+  `/opt/google/chrome/…` is `chrome`), since Linux has no `.app` bundles. Commands in a
+  terminal are named after the command, as on macOS.
 
 ## Try it without root
 
@@ -165,19 +192,20 @@ sudo filemag uninstall
 ```
 
 This removes the recorder, its certificate and its log, and keeps your history unless you add
-`--purge`. Remove `filemagd` from the Full Disk Access list by hand.
+`--purge`. On macOS, remove `filemagd` from the Full Disk Access list by hand.
 
 ## Limits
 
-- **macOS only for now.** Linux (fanotify/eBPF) is on the list.
+- **Linux is newer** and tested on fewer setups than macOS. Kernels before 5.17 show a rename as
+  a pair of events only when both halves arrive together.
 - **Watch-only.** Blocking a file open needs Apple's paid Endpoint Security entitlement.
 - **Process tree:** filemag sees exec, fork and exit, but a process that started before filemag
   may show under its own name until it does something.
-- **Write detection:** a WRITE means a file was opened for writing. `--exact-writes` counts only
-  real changes, at about twice the eslogger CPU.
+- **Write detection (macOS):** a WRITE means a file was opened for writing. `--exact-writes`
+  counts only real changes, at about twice the eslogger CPU.
 - **CPU and disk per app** are sampled once a second, so a process that starts and exits between
   two samples isn't counted. Disk bytes are what reached the disk, not cache hits.
-- **eslogger's CPU use** depends on how busy your Mac is. eslogger can't filter by process before
+- **eslogger's CPU use** (macOS) depends on how busy your Mac is. eslogger can't filter by process before
   formatting events.
 
 ## Hacking on it

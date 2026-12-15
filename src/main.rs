@@ -9,7 +9,9 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +28,7 @@ use filemag::procs::ProcTable;
 use filemag::sys;
 use filemag::tui::{self, Screen, Shared, Source, Ui};
 
+#[cfg(target_os = "macos")]
 const ESLOGGER: &str = "/usr/bin/eslogger";
 const DEFAULT_EVENTS: &[&str] = &["open", "create", "rename", "unlink", "link", "truncate", "exec", "fork", "exit"];
 
@@ -33,7 +36,7 @@ const HELP: &str = "filemag: see which app touches which file
 
 usage:
   filemag [options]                watch live, from the background recorder
-  sudo filemag [options]           watch live without it (root + Full Disk Access)
+  sudo filemag [options]           watch live without it (root; on macOS also Full Disk Access)
   filemag --replay FILE [options]  re-run a recording (FILE or - for stdin)
   filemag top|who|app|export …     ask the history (filemag top --help)
 
@@ -53,9 +56,10 @@ display:
 capture:
   --for SECONDS     stop after this many seconds
   --record FILE     save the raw eslogger JSON lines to FILE
-  --exact-writes    also subscribe to close, so WRITE means the file really
-                    changed (not just opened for writing); doubles eslogger's work
-  --events a,b,c    eslogger events to subscribe to
+  --exact-writes    macOS: also subscribe to close, so WRITE means the file really
+                    changed (not just opened for writing); doubles eslogger's work.
+                    (Linux always reports writes when a file is closed after writing.)
+  --events a,b,c    macOS: eslogger events to subscribe to
                     (default: open,create,rename,unlink,link,truncate,exec,fork,exit)
   --every SECONDS   how often to print the stats line with --plain/--quiet (default 5, 0 = never)
   --home DIR        home folder for ~ and sensitive paths (default: yours)
@@ -64,7 +68,7 @@ capture:
 
 history (on by default when watching live; never leaves this Mac):
   --no-history      don't save events
-  --db FILE         history file (default ~/Library/Application Support/filemag/history.db);
+  --db FILE         history file (default: in your home folder, filemag status shows it);
                     with --replay, saves the recording's events there too
   --keep DAYS       delete history older than this (default 7, 0 = keep all)
 
@@ -84,7 +88,7 @@ const NEED_ROOT: &str = "filemag needs root to read file events, and the backgro
          sudo filemag install
   or run it with sudo each time:
          sudo filemag
-         (give your terminal app Full Disk Access: System Settings → Privacy & Security →
+         (macOS: give your terminal app Full Disk Access: System Settings → Privacy & Security →
           Full Disk Access → add Terminal / iTerm / Ghostty)
 
   no root?  try a recording:  filemag --replay tests/fixtures/sample.jsonl --home /Users/you";
@@ -259,19 +263,12 @@ fn run(mut o: Opts) -> Result<(), String> {
             if !sys::is_root() {
                 return Err(NEED_ROOT.into());
             }
-            let mut c = Command::new(ESLOGGER)
-                .args(&o.events)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                // In the UI, eslogger's complaints would scribble over the screen.
-                .stderr(if ui_mode { Stdio::null() } else { Stdio::inherit() })
-                .spawn()
-                .map_err(|e| format!("couldn't start {ESLOGGER}: {e}"))?;
-            engine.ignore_pid(c.id() as i32);
-            let out = c.stdout.take().ok_or("no eslogger output")?;
-            child = Some(c);
-            // CPU and disk per process, once a second, in the same stream.
-            usage::with_samples(Box::new(BufReader::with_capacity(1 << 20, out)))
+            let (lines, c, _) = start_collector(&o.events, ui_mode)?;
+            if let Some(c) = &c {
+                engine.ignore_pid(c.id() as i32);
+            }
+            child = c;
+            lines
         }
     };
     let child_pid = child.as_ref().map(|c| c.id() as i32);
@@ -358,18 +355,15 @@ fn run_daemon(o: Opts) -> Result<(), String> {
     let reader: Box<dyn BufRead + Send> = match o.replay.as_deref() {
         Some(path) => Box::new(BufReader::new(File::open(path).map_err(|e| format!("can't open {path}: {e}"))?)),
         None => {
-            let mut c = Command::new(ESLOGGER)
-                .args(&o.events)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .map_err(|e| format!("couldn't start {ESLOGGER}: {e}"))?;
-            engine.ignore_pid(c.id() as i32);
-            let out = c.stdout.take().ok_or("no eslogger output")?;
-            child = Some(c);
-            // CPU and disk per process, once a second, in the same stream.
-            usage::with_samples(Box::new(BufReader::with_capacity(1 << 20, out)))
+            let (lines, c, note) = start_collector(&o.events, false)?;
+            if let Some(c) = &c {
+                engine.ignore_pid(c.id() as i32);
+            }
+            if !note.is_empty() {
+                log(&note);
+            }
+            child = c;
+            lines
         }
     };
     let mut pids = vec![me];
@@ -388,6 +382,7 @@ fn run_daemon(o: Opts) -> Result<(), String> {
     let db = history_path(&o, &home).display().to_string();
     let socket = o.socket.clone();
     let speed = o.speed;
+    let replaying = o.replay.is_some();
     let writer = start_history(&Opts { db: Some(db.clone()), ..o }, &home, true);
     if let Some(w) = &writer {
         pipe.history = Some(w.tx.clone());
@@ -425,8 +420,39 @@ fn run_daemon(o: Opts) -> Result<(), String> {
         log(&format!("eslogger exited ({status}) after {} events", commas(lines)));
         return Err("eslogger stopped".into());
     }
+    if !replaying {
+        log(&format!("{} stopped after {} events", sys::SOURCE, commas(lines)));
+        return Err(format!("{} stopped", sys::SOURCE));
+    }
     log(&format!("replay done: {} lines, {:?} saved", commas(lines), saved.map(|r| r.unwrap_or(0))));
     Ok(())
+}
+
+/// The event lines, the child process making them (if any), and a note for the log.
+type Collector = (Box<dyn BufRead + Send>, Option<Child>, String);
+
+/// Start this system's event source, with a usage sample added every second:
+/// eslogger on macOS (a child process), fanotify and the process connector on
+/// Linux (threads in this process). The note says what's being watched.
+#[cfg(target_os = "macos")]
+fn start_collector(events: &[String], quiet: bool) -> Result<Collector, String> {
+    let mut c = Command::new(ESLOGGER)
+        .args(events)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        // In the UI, eslogger's complaints would scribble over the screen.
+        .stderr(if quiet { Stdio::null() } else { Stdio::inherit() })
+        .spawn()
+        .map_err(|e| format!("couldn't start {ESLOGGER}: {e}"))?;
+    let out = c.stdout.take().ok_or("no eslogger output")?;
+    let lines = usage::with_samples(Box::new(BufReader::with_capacity(1 << 20, out)));
+    Ok((lines, Some(c), String::new()))
+}
+
+#[cfg(target_os = "linux")]
+fn start_collector(_events: &[String], _quiet: bool) -> Result<Collector, String> {
+    let (lines, note) = filemag::collect_linux::start()?;
+    Ok((usage::with_samples(lines), None, note))
 }
 
 fn history_path(o: &Opts, home: &str) -> std::path::PathBuf {
@@ -581,7 +607,8 @@ fn run_plain(
     if !o.quiet {
         let source = match source {
             Source::Daemon => "background recorder".to_string(),
-            Source::Eslogger => format!("eslogger ({})", o.events.join(" ")),
+            Source::Eslogger if cfg!(target_os = "macos") => format!("eslogger ({})", o.events.join(" ")),
+            Source::Eslogger => sys::SOURCE.to_string(),
             Source::Replay => "replay".to_string(),
         };
         let noise = if o.all { "showing noise" } else { "noise hidden (--all to show)" };

@@ -48,7 +48,7 @@ Mocks: `mocks/index.html`.
 3. **App view**: one app's process tree, folders it touched, files list, "outside project" flags.
 4. **Folder view**: one folder, every app that touched it, timeline.
 5. **Export**: pick scope → Markdown/JSONL/CSV file + copy to clipboard.
-6. *(stretch)* **Rules**: LuLu-style prompt "python3 wants to read ~/.ssh/id_ed25519: allow / deny / always".
+6. ~~**Rules**: a prompt "python3 wants to read ~/.ssh/id_ed25519: allow / deny / always".~~ Dropped (needs a paid Apple account, see §7).
 
 Keys: `1-5` screens, `/` filter, `enter` drill in, `esc` back, `space` pause, `n` toggle noise, `e` export, `?` help.
 
@@ -97,8 +97,12 @@ filemag install / uninstall           # background recorder
 | M4 ✓ | Export | Markdown / JSONL / CSV, LLM-ready summary at the top |
 | M5 ◐ | Release | LaunchDaemon + local self-signed cert install flow, Homebrew tap + automated releases (tag → universal binary → GitHub release → tap), README + GIF, MIT |
 | M6 ◐ | Cost per app | Disk bytes read/written and CPU % per app next to its file events, in the UI, history and exports; filemag's own overhead (filemag + eslogger CPU) in the header. Documented per-process stats only (`proc_pid_rusage`, `proc_pidinfo`), no private APIs, Intel and Apple silicon. Not a system CPU/GPU monitor (see M6 notes) |
-| M7 | Guard (stretch) | Only if signing is solved without money (see §9) |
-| M8 | Linux | fanotify/eBPF collector |
+| M7 ◐ | Linux | fanotify + proc connector collector, same UI, history and exports (see M7 notes) |
+
+**Dropped: Guard.** Blocking a file open before it happens ("python3 wants to read
+~/.ssh/id_ed25519: allow / deny") needs Apple's Endpoint Security entitlement, which needs a paid
+developer account. That breaks the no-money rule, so it's an idea, not a plan. filemag stays
+watch-only.
 
 **M6 notes: what it shows and what it doesn't.**
 
@@ -121,6 +125,29 @@ filemag install / uninstall           # background recorder
 - **Out of scope:** GPU (per-app numbers need private, version-fragile interfaces and aren't about
   files), system-wide CPU/memory/power dashboards, network. Activity Monitor and other tools do
   those; filemag stays about files.
+
+**M7 notes: Linux.** The collector (`src/collect_linux.rs`) turns kernel events into the same
+eslogger-shaped JSON lines, so the engine, UI, history, exports, recordings and the recorder's
+socket are shared code.
+
+- **Reads and writes:** a fanotify group marked on every real filesystem (`FAN_MARK_FILESYSTEM`,
+  falling back to the mount) gets `FAN_CLOSE_NOWRITE` (READ, or LIST for a folder) and
+  `FAN_CLOSE_WRITE` (WRITE). Close events say how the file was opened; `FAN_OPEN` doesn't. The
+  event's fd gives the path through `/proc/self/fd`.
+- **Creates, deletes, renames:** a second group with `FAN_REPORT_DFID_NAME` gets `FAN_CREATE`,
+  `FAN_DELETE` and `FAN_RENAME` (5.17+; older kernels pair `FAN_MOVED_FROM`/`FAN_MOVED_TO`).
+  The folder comes from `open_by_handle_at` on the event's file handle.
+- **Processes:** the netlink process connector (fork, exec, exit), with `/proc` for exe, parent,
+  args and cwd. CPU and disk bytes from `/proc/<pid>/stat` and `/proc/<pid>/io`.
+- **Skipped filesystems:** proc, sysfs, cgroup, devtmpfs, squashfs (snaps) and every tmpfs but /tmp.
+- **Names:** no `.app` bundles, so an app is named by its install folder (`/usr/lib/firefox`,
+  `/opt/google/chrome`, `/snap/spotify`); terminals by program name (`gnome-terminal-server`,
+  `konsole`, `kitty`, …). Linux system daemons and paths are in the noise lists.
+- **Install:** `sudo filemag install` copies the binary to root-owned `/usr/local/libexec/filemagd`
+  and writes `filemag.service` (systemd). The socket's group is `sudo` or `wheel`.
+- **Tests:** unit tests run everywhere; `sees_file_events` needs root and a real kernel and runs in
+  the Linux CI job and before each release.
+- **Status:** type-checked and linted for Linux from macOS; not yet run on a real Linux machine.
 
 ## 8. Project principles: a hobby, not a product
 
@@ -167,7 +194,7 @@ A normal source build is ad-hoc signed, so every upgrade looks like a new app an
 | later | Homebrew core | Only if people actually use it; same install flow works |
 | later | Linux: AUR, `.deb`, systemd unit | Same split: root collector, user UI |
 
-**Guard mode (blocking) is a stretch goal, not a promise.** Blocking opens needs our own Endpoint Security system extension, and Apple only grants that entitlement to paid Developer Program members, plus notarization. Options if we ever want it: (a) skip it and stay watch-only, (b) a "SIP disabled, developer mode only" build for tinkerers, (c) a trusted contributor with their own account signs releases. Default: **(a)**.
+**Guard mode (blocking) is dropped (decided 2026-12-14).** Blocking opens needs our own Endpoint Security system extension, and Apple only grants that entitlement to paid Developer Program members, plus notarization. Options if we ever want it: (a) skip it and stay watch-only, (b) a "SIP disabled, developer mode only" build for tinkerers, (c) a trusted contributor with their own account signs releases. Decision: **(a)**, watch-only.
 
 ## 10. Why a terminal app
 

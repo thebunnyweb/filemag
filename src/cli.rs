@@ -34,7 +34,7 @@ export options:
 options:
   --since TIME   how far back: 90s, 30m, 2h, 7d, 2w or all (default 24h)
   --limit N      rows per list (default 15)
-  --db FILE      history file (default ~/Library/Application Support/filemag/history.db)
+  --db FILE      history file (default: in your home folder, filemag status shows it)
   --home DIR     home folder for ~ (default: yours)
   --no-color     plain text
 
@@ -236,13 +236,21 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     if std::env::var_os("FILEMAG_NO_CLIPBOARD").is_some() {
         return Err("clipboard turned off".into());
     }
-    let mut child = std::process::Command::new("/usr/bin/pbcopy")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("can't run pbcopy: {e}"))?;
-    child.stdin.take().ok_or("pbcopy has no input")?.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    let ok = child.wait().map_err(|e| e.to_string())?.success();
-    if ok { Ok(()) } else { Err("pbcopy failed".into()) }
+    // macOS has pbcopy; Linux desktops have one of the others.
+    let tools: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("/usr/bin/pbcopy", &[])]
+    } else {
+        &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"]), ("xsel", &["--clipboard", "--input"])]
+    };
+    for (tool, args) in tools {
+        let Ok(mut child) = std::process::Command::new(tool).args(*args).stdin(std::process::Stdio::piped()).spawn() else {
+            continue;
+        };
+        child.stdin.take().ok_or("no clipboard input")?.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        let ok = child.wait().map_err(|e| e.to_string())?.success();
+        return if ok { Ok(()) } else { Err(format!("{tool} failed")) };
+    }
+    Err("no clipboard tool (install wl-clipboard or xclip)".into())
 }
 
 /// `~/x`, relative paths and /tmp-style symlinks to the path eslogger reports.

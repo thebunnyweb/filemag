@@ -10,6 +10,9 @@ releases, and the release workflow uses that section as the GitHub release notes
   exports. Sampled once a second from the kernel's per-process counters; the recorder streams
   the samples to the UI. filemag's own overhead in the header.
 - `filemag --version`.
+- Linux (5.17+): the same UI, history and exports, from fanotify and the kernel's process
+  connector. `sudo filemag install` sets up a systemd service. x86_64 and arm64 binaries on each
+  release; CI runs the tests on Ubuntu, including a real fanotify test as root.
 
 ## [0.1.0] - 2026-12-14
 

@@ -18,6 +18,7 @@ use filemag::daemon::{self, Broadcast};
 use filemag::engine::{Engine, Outcome};
 use filemag::event::Writes;
 use filemag::history;
+use filemag::usage;
 use filemag::live::Live;
 use filemag::output::{commas, pct, Printer, Totals};
 use filemag::pipeline::Pipeline;
@@ -269,7 +270,8 @@ fn run(mut o: Opts) -> Result<(), String> {
             engine.ignore_pid(c.id() as i32);
             let out = c.stdout.take().ok_or("no eslogger output")?;
             child = Some(c);
-            Box::new(BufReader::with_capacity(1 << 20, out))
+            // CPU and disk per process, once a second, in the same stream.
+            usage::with_samples(Box::new(BufReader::with_capacity(1 << 20, out)))
         }
     };
     let child_pid = child.as_ref().map(|c| c.id() as i32);
@@ -366,7 +368,8 @@ fn run_daemon(o: Opts) -> Result<(), String> {
             engine.ignore_pid(c.id() as i32);
             let out = c.stdout.take().ok_or("no eslogger output")?;
             child = Some(c);
-            Box::new(BufReader::with_capacity(1 << 20, out))
+            // CPU and disk per process, once a second, in the same stream.
+            usage::with_samples(Box::new(BufReader::with_capacity(1 << 20, out)))
         }
     };
     let mut pids = vec![me];

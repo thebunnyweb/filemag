@@ -177,6 +177,7 @@ impl Ui {
             home: self.home.clone(),
             full_paths: false,
             max_rows: 500,
+            costs: s.live.costs.iter().map(|(app, c)| (app.clone(), c.total)).collect(),
         };
         let text = render(&hits, Format::Markdown, &rep);
         let path = std::env::current_dir()

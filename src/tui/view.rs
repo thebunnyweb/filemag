@@ -132,6 +132,9 @@ fn header(f: &mut Frame, area: Rect, s: &Shared, ui: &Ui) {
     if let Some(c) = ui.stats.es_cpu {
         stats += &format!(" · eslogger {c:.1}%");
     }
+    if let (Source::Daemon, Some((own, secs))) = (ui.source, s.live.own_now) {
+        stats += &format!(" · recorder {:.1}%", own.cpu_pct(secs));
+    }
     right.push(Span::styled(stats, st(DIM)));
     right.push(Span::styled(format!("  {} ", &crate::sys::local_clock()[..8]), st(DIM)));
     f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), area);
@@ -226,13 +229,17 @@ fn top_apps(f: &mut Frame, area: Rect, s: &Shared, ui: &mut Ui) {
 
     let w = inner.width as usize;
     let name_w = 18usize.min(w / 4);
-    let fixed = 2 + name_w + 1 + 8 + 8 + 7 + 4;
+    // CPU and disk columns when there are usage samples and room for them.
+    let costs = !s.live.costs.is_empty() && w >= 64;
+    let cost_w = if costs { 6 + 9 } else { 0 };
+    let fixed = 2 + name_w + 1 + 8 + 8 + 7 + 4 + cost_w;
     let bar_w = w.saturating_sub(fixed).max(4);
     let max = apps.first().map(|(_, a)| a.total()).unwrap_or(1).max(1);
 
+    let cost_head = if costs { format!("{:>6}{:>9}", "cpu", "disk") } else { String::new() };
     let mut lines = vec![Line::styled(
         format!(
-            "  {}{}{:>8}{:>8}{:>7}{:>4}",
+            "  {}{}{:>8}{:>8}{:>7}{:>4}{cost_head}",
             pad("app", name_w + 1),
             pad("activity", bar_w),
             "reads",
@@ -266,6 +273,9 @@ fn top_apps(f: &mut Frame, area: Rect, s: &Shared, ui: &mut Ui) {
             Span::styled(format!("{:>7}", commas(a.files.len() as u64)), st(DIM)),
             warn,
         ]);
+        if costs {
+            line.spans.extend(cost_spans(s.live.costs.get(*name)));
+        }
         if i == ui.app_sel && ui.screen == Screen::Overview {
             line = line.style(Style::new().bg(SEL_BG));
         }
@@ -277,7 +287,21 @@ fn top_apps(f: &mut Frame, area: Rect, s: &Shared, ui: &mut Ui) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-fn sparkline(values: &[u32], color: Color) -> Vec<Span<'static>> {
+/// "cpu" (now, % of one core) and "disk" (read + written since start).
+pub(super) fn cost_spans(c: Option<&crate::live::AppCost>) -> [Span<'static>; 2] {
+    let Some(c) = c else {
+        return [Span::styled(format!("{:>6}", "·"), st(FAINT)), Span::styled(format!("{:>9}", "·"), st(FAINT))];
+    };
+    let cpu = c.cpu_now();
+    let cpu_s = if cpu >= 0.05 { format!("{cpu:>5.0}%") } else { format!("{:>6}", "·") };
+    let cpu_c = if cpu >= 80.0 { RED } else if cpu >= 20.0 { YEL } else if cpu >= 0.05 { FG } else { FAINT };
+    let disk = c.total.disk();
+    let disk_c = if c.disk_now() > 0.0 { WRITE_C } else if disk > 0 { DIM } else { FAINT };
+    let disk_s = if disk > 0 { crate::usage::bytes(disk) } else { "·".into() };
+    [Span::styled(cpu_s, st(cpu_c)), Span::styled(format!("{disk_s:>9}"), st(disk_c))]
+}
+
+pub(super) fn sparkline(values: &[u32], color: Color) -> Vec<Span<'static>> {
     let max = values.iter().copied().max().unwrap_or(0).max(1) as f64;
     values
         .iter()

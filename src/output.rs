@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::engine::Shown;
 use crate::event::Op;
+use crate::usage::{self, Cost};
 
 const R: &str = "\x1b[0m";
 const DIM: &str = "\x1b[2m";
@@ -154,6 +155,11 @@ pub struct Totals {
     /// First line of each distinct sensitive access, and how often it happened.
     pub sensitive: Vec<(String, u64)>,
     sensitive_at: HashMap<(String, Op, String), usize>,
+    /// Usage samples seen, the seconds they cover, and what they credited.
+    pub samples: u64,
+    pub sampled_secs: f64,
+    pub costs: HashMap<String, Cost>,
+    pub own_cost: Cost,
 }
 
 #[derive(Default, Clone)]
@@ -213,15 +219,27 @@ impl Totals {
         let mut apps: Vec<_> = self.apps.iter().collect();
         apps.sort_by(|a, b| b.1.total().cmp(&a.1.total()).then(a.0.cmp(b.0)));
         if !apps.is_empty() {
+            let costs = self.samples > 0;
+            let cost_head = if costs { format!("{:>9}{:>10}{:>10}", "CPU", "disk read", "written") } else { String::new() };
             o += &p.dim(&format!(
-                "\n{:<22}{:>9}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>7}{:>4}\n",
+                "\n{:<22}{:>9}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>7}{:>4}{cost_head}\n",
                 "app", "total", "READ", "WRITE", "NEW", "MV", "DEL", "LINK", "LIST", "⚠"
             ));
             for (name, t) in apps.iter().take(15) {
                 let padded = format!("{:<22}", fit(name, 21));
                 let warn = if t.sensitive > 0 { p.red(&format!("{:>4}", t.sensitive)) } else { format!("{:>4}", "") };
+                let cost = match (costs, self.costs.get(*name)) {
+                    (false, _) => String::new(),
+                    (true, None) => format!("{:>9}{:>10}{:>10}", "–", "–", "–"),
+                    (true, Some(c)) => format!(
+                        "{:>9}{:>10}{:>10}",
+                        usage::cpu_time(c.cpu_us),
+                        usage::bytes(c.read),
+                        usage::bytes(c.written)
+                    ),
+                };
                 o += &format!(
-                    "{}{:>9}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>7}{warn}\n",
+                    "{}{:>9}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>7}{warn}{cost}\n",
                     p.app(name, &padded),
                     commas(t.total()),
                     commas(t.ops[0]),
@@ -236,6 +254,15 @@ impl Totals {
             if apps.len() > 15 {
                 o += &p.dim(&format!("… {} more apps\n", apps.len() - 15));
             }
+        }
+        if self.samples > 0 && self.sampled_secs > 0.0 && !self.own_cost.is_zero() {
+            o += &p.dim(&format!(
+                "filemag's own cost: {:.1}% CPU on average ({} over {:.0}s), {} written\n",
+                self.own_cost.cpu_pct(self.sampled_secs),
+                usage::cpu_time(self.own_cost.cpu_us),
+                self.sampled_secs,
+                usage::bytes(self.own_cost.written),
+            ));
         }
 
         let mut folders: Vec<_> = self.folders.iter().collect();

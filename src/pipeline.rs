@@ -7,9 +7,10 @@ use std::time::Instant;
 
 use crate::engine::{Engine, Outcome};
 use crate::event::{Parser, Writes};
-use crate::history::Record;
+use crate::history::{Msg, Record};
 use crate::output::{fit, Printer, Totals};
 use crate::sys;
+use crate::usage::Sample;
 
 pub struct Pipeline {
     parser: Parser,
@@ -17,7 +18,7 @@ pub struct Pipeline {
     pub totals: Totals,
     record: Option<Box<dyn Write + Send>>,
     /// Shown events and repeats go to the history writer, if it's on.
-    pub history: Option<Sender<Record>>,
+    pub history: Option<Sender<Msg>>,
     /// Plain printer for the summary's sensitive list.
     plain: Printer,
     live: bool,
@@ -63,6 +64,9 @@ impl Pipeline {
         if let Some(r) = self.record.as_mut() {
             let _ = writeln!(r, "{line}");
         }
+        if let Some(sample) = Sample::parse(line) {
+            return Some(self.usage(&sample));
+        }
         let t = &mut self.totals;
         t.lines += 1;
 
@@ -89,7 +93,7 @@ impl Pipeline {
 
         let outcome = self.engine.handle(ev, now);
         if let (Some(tx), Outcome::Shown(s) | Outcome::Repeat(s)) = (&self.history, &outcome) {
-            if tx.send(Record::of(s, epoch)).is_err() {
+            if tx.send(Record::of(s, epoch).into()).is_err() {
                 self.history = None;
             }
         }
@@ -115,7 +119,31 @@ impl Pipeline {
             Outcome::Proc => t.proc_events += 1,
             Outcome::Skip => t.skipped += 1,
             Outcome::Own => t.own += 1,
+            Outcome::Usage(_) => {}
         }
         Some(Fed { time, epoch, outcome })
+    }
+
+    /// A usage sample: credit it to apps, count it, save it.
+    fn usage(&mut self, sample: &Sample) -> Fed {
+        let tick = self.engine.cost(sample);
+        let t = &mut self.totals;
+        t.samples += 1;
+        t.sampled_secs += tick.secs;
+        t.own_cost.add(&tick.own);
+        for (app, c) in &tick.apps {
+            t.costs.entry(app.clone()).or_default().add(c);
+        }
+        if let Some(tx) = &self.history {
+            let gone = tick
+                .apps
+                .iter()
+                .any(|(app, cost)| tx.send(Msg::Cost { epoch: sample.epoch, app: app.clone(), cost: *cost }).is_err());
+            if gone {
+                self.history = None;
+            }
+        }
+        let time = if self.live { sys::local_clock() } else { sys::local_clock_of_epoch(sample.epoch) };
+        Fed { time, epoch: sample.epoch, outcome: Outcome::Usage(tick) }
     }
 }

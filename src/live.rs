@@ -8,6 +8,7 @@ use crate::engine::{Outcome, Shown};
 use crate::event::Op;
 use crate::output::shorten;
 use crate::pipeline::Fed;
+use crate::usage::Cost;
 
 /// Seconds of history kept for sparklines.
 pub const HISTORY: usize = 600;
@@ -53,6 +54,13 @@ impl History {
         }
     }
 
+    /// Set "now" to at least `v`.
+    fn set(&mut self, v: u32) {
+        if let Some(last) = self.slots.back_mut() {
+            *last = (*last).max(v);
+        }
+    }
+
     fn bump(&mut self) {
         if let Some(last) = self.slots.back_mut() {
             *last = last.saturating_add(1);
@@ -91,6 +99,29 @@ impl AppStat {
     }
 }
 
+/// One app's CPU and disk use, from usage samples.
+#[derive(Debug, Clone, Default)]
+pub struct AppCost {
+    /// Since filemag started.
+    pub total: Cost,
+    /// The latest sample, and the seconds it covers.
+    pub now: Cost,
+    pub now_secs: f64,
+    /// CPU % (of one core) per second, for sparklines.
+    pub cpu: History,
+}
+
+impl AppCost {
+    pub fn cpu_now(&self) -> f64 {
+        self.now.cpu_pct(self.now_secs)
+    }
+
+    /// Disk bytes per second in the latest sample.
+    pub fn disk_now(&self) -> f64 {
+        self.now.disk() as f64 / self.now_secs.max(0.001)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FolderStat {
     pub total: u64,
@@ -108,6 +139,11 @@ pub struct Live {
     pub all: History,
     pub folders: HashMap<String, FolderStat>,
     pub sensitive: VecDeque<Row>,
+    /// CPU and disk per app; empty when there are no usage samples (replays
+    /// of recordings made before filemag sampled them).
+    pub costs: HashMap<String, AppCost>,
+    /// filemag's own use (and eslogger's, and the recorder's) in the latest sample.
+    pub own_now: Option<(Cost, f64)>,
     /// Unix second the last history slot stands for.
     pub now_sec: u64,
     pub home: String,
@@ -134,12 +170,31 @@ impl Live {
         for a in self.apps.values_mut() {
             a.history.advance(by);
         }
+        for c in self.costs.values_mut() {
+            c.cpu.advance(by);
+        }
+    }
+
+    fn usage(&mut self, tick: &crate::engine::Tick, epoch: f64) {
+        self.tick(epoch);
+        for c in self.costs.values_mut() {
+            c.now = Cost::default();
+        }
+        for (app, cost) in &tick.apps {
+            let c = self.costs.entry(app.clone()).or_default();
+            c.total.add(cost);
+            c.now = *cost;
+            c.now_secs = tick.secs;
+            c.cpu.set(cost.cpu_pct(tick.secs).round() as u32);
+        }
+        self.own_now = Some((tick.own, tick.secs));
     }
 
     pub fn on(&mut self, fed: &Fed) {
         let (s, repeat) = match &fed.outcome {
             Outcome::Shown(s) => (s, false),
             Outcome::Repeat(s) => (s, true),
+            Outcome::Usage(t) => return self.usage(t, fed.epoch),
             _ => return,
         };
         self.tick(fed.epoch);
@@ -318,6 +373,23 @@ mod tests {
         assert_eq!(l.sensitive.len(), 1);
         assert_eq!(l.sensitive[0].count, 2);
         assert!(l.folders["~/.ssh"].sensitive);
+    }
+
+    #[test]
+    fn usage_is_credited_per_app() {
+        use crate::engine::Tick;
+        let mut l = Live::new("/Users/x");
+        let c = |cpu_us, written| Cost { cpu_us, read: 0, written };
+        let t1 = Tick { secs: 1.0, apps: vec![("Claude Code".into(), c(400_000, 1000))], own: c(10_000, 0) };
+        l.on(&fed(100.0, Outcome::Usage(t1)));
+        let t2 = Tick { secs: 1.0, apps: vec![("Cursor".into(), c(50_000, 0))], own: c(0, 0) };
+        l.on(&fed(101.0, Outcome::Usage(t2)));
+        let claude = &l.costs["Claude Code"];
+        assert_eq!(claude.total.written, 1000);
+        assert_eq!(claude.cpu_now(), 0.0, "not in the latest sample");
+        assert_eq!(claude.cpu.last(2).collect::<Vec<_>>(), vec![40, 0]);
+        assert_eq!(l.costs["Cursor"].cpu_now(), 5.0);
+        assert!(l.apps.is_empty() && l.rows.is_empty(), "usage isn't a file event");
     }
 
     #[test]

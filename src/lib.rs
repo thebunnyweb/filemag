@@ -17,3 +17,4 @@ pub mod procs;
 pub mod rules;
 pub mod sys;
 pub mod tui;
+pub mod usage;

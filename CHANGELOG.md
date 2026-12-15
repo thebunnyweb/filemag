@@ -5,6 +5,12 @@ releases, and the release workflow uses that section as the GitHub release notes
 
 ## [Unreleased]
 
+- What each app costs: CPU and disk bytes per app next to its file events, in the UI (Overview
+  columns, App screen sparkline), the end-of-run summary, history (`top`, `app`) and Markdown
+  exports. Sampled once a second from the kernel's per-process counters; the recorder streams
+  the samples to the UI. filemag's own overhead in the header.
+- `filemag --version`.
+
 ## [0.1.0] - 2026-12-14
 
 First release.

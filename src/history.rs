@@ -14,6 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::engine::Shown;
 use crate::event::Op;
+use crate::usage::Cost;
 
 pub const DEFAULT_KEEP_DAYS: u64 = 7;
 const FLUSH_EVERY: Duration = Duration::from_secs(2);
@@ -36,6 +37,14 @@ CREATE TABLE IF NOT EXISTS events (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS events_path ON events (path);
 CREATE INDEX IF NOT EXISTS events_app ON events (app, minute);
+CREATE TABLE IF NOT EXISTS costs (
+    minute        INTEGER NOT NULL,  -- unix time / 60
+    app           TEXT    NOT NULL,
+    cpu_us        INTEGER NOT NULL,  -- CPU time, microseconds
+    bytes_read    INTEGER NOT NULL,  -- disk
+    bytes_written INTEGER NOT NULL,
+    PRIMARY KEY (minute, app)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 ";
 
@@ -55,6 +64,20 @@ pub struct Record {
     pub via: String,
     pub sensitive: Option<&'static str>,
     pub pid: i32,
+}
+
+/// What the writer thread is sent.
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Event(Record),
+    /// One app's CPU and disk use in one usage sample.
+    Cost { epoch: f64, app: String, cost: Cost },
+}
+
+impl From<Record> for Msg {
+    fn from(r: Record) -> Msg {
+        Msg::Event(r)
+    }
 }
 
 impl Record {
@@ -94,7 +117,7 @@ pub fn open_read(path: &Path) -> rusqlite::Result<Option<Connection>> {
 }
 
 pub struct Writer {
-    pub tx: Sender<Record>,
+    pub tx: Sender<Msg>,
     handle: JoinHandle<rusqlite::Result<u64>>,
 }
 
@@ -125,15 +148,19 @@ struct Agg {
     pid: i32,
 }
 
-fn write_loop(mut conn: Connection, rx: Receiver<Record>, keep_days: u64) -> rusqlite::Result<u64> {
+fn write_loop(mut conn: Connection, rx: Receiver<Msg>, keep_days: u64) -> rusqlite::Result<u64> {
     let mut buf: HashMap<Key, Agg> = HashMap::new();
+    let mut costs: HashMap<(i64, String), Cost> = HashMap::new();
     let mut stored = 0u64;
     let mut last_flush = Instant::now();
     let mut last_prune: Option<Instant> = None;
     loop {
         let msg = rx.recv_timeout(FLUSH_EVERY);
         match msg {
-            Ok(r) => {
+            Ok(Msg::Cost { epoch, app, cost }) => {
+                costs.entry(((epoch / 60.0).floor() as i64, app)).or_default().add(&cost);
+            }
+            Ok(Msg::Event(r)) => {
                 stored += 1;
                 let key = ((r.epoch / 60.0).floor() as i64, r.app, r.op, r.path);
                 let a = buf.entry(key).or_insert_with(|| Agg {
@@ -151,12 +178,12 @@ fn write_loop(mut conn: Connection, rx: Receiver<Record>, keep_days: u64) -> rus
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                flush(&mut conn, &mut buf)?;
+                flush(&mut conn, &mut buf, &mut costs)?;
                 return Ok(stored);
             }
         }
         if last_flush.elapsed() >= FLUSH_EVERY {
-            flush(&mut conn, &mut buf)?;
+            flush(&mut conn, &mut buf, &mut costs)?;
             last_flush = Instant::now();
         }
         if keep_days > 0 && last_prune.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
@@ -166,8 +193,8 @@ fn write_loop(mut conn: Connection, rx: Receiver<Record>, keep_days: u64) -> rus
     }
 }
 
-fn flush(conn: &mut Connection, buf: &mut HashMap<Key, Agg>) -> rusqlite::Result<()> {
-    if buf.is_empty() {
+fn flush(conn: &mut Connection, buf: &mut HashMap<Key, Agg>, costs: &mut HashMap<(i64, String), Cost>) -> rusqlite::Result<()> {
+    if buf.is_empty() && costs.is_empty() {
         return Ok(());
     }
     let tx = conn.transaction()?;
@@ -195,6 +222,16 @@ fn flush(conn: &mut Connection, buf: &mut HashMap<Key, Agg>) -> rusqlite::Result
                 a.last
             ])?;
         }
+        let mut st = tx.prepare_cached(
+            "INSERT INTO costs (minute, app, cpu_us, bytes_read, bytes_written) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (minute, app) DO UPDATE SET
+                cpu_us = cpu_us + excluded.cpu_us,
+                bytes_read = bytes_read + excluded.bytes_read,
+                bytes_written = bytes_written + excluded.bytes_written",
+        )?;
+        for ((minute, app), c) in costs.drain() {
+            st.execute(params![minute, app, c.cpu_us as i64, c.read as i64, c.written as i64])?;
+        }
     }
     tx.commit()
 }
@@ -202,6 +239,7 @@ fn flush(conn: &mut Connection, buf: &mut HashMap<Key, Agg>) -> rusqlite::Result
 /// Drop rows older than `keep_days`.
 pub fn prune(conn: &Connection, keep_days: u64, now: f64) -> rusqlite::Result<usize> {
     let cutoff = ((now - keep_days as f64 * 86400.0) / 60.0).floor() as i64;
+    conn.execute("DELETE FROM costs WHERE minute < ?1", [cutoff])?;
     conn.execute("DELETE FROM events WHERE minute < ?1", [cutoff])
 }
 
@@ -285,6 +323,28 @@ pub fn apps(conn: &Connection, since: f64) -> rusqlite::Result<Vec<(String, u64)
     rows.collect()
 }
 
+/// CPU and disk use per app since `since` (optionally one app), busiest
+/// first. Empty for history saved before filemag recorded costs.
+pub fn costs(conn: &Connection, since: f64, app: Option<&str>) -> rusqlite::Result<HashMap<String, Cost>> {
+    let has: bool = conn
+        .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'costs'", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)?;
+    if !has {
+        return Ok(HashMap::new());
+    }
+    let mut st = conn.prepare(
+        "SELECT app, sum(cpu_us), sum(bytes_read), sum(bytes_written) FROM costs
+         WHERE minute >= ?1 AND (?2 IS NULL OR app = ?2) GROUP BY app",
+    )?;
+    let rows = st.query_map(params![(since / 60.0).floor() as i64, app], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            Cost { cpu_us: r.get::<_, i64>(1)? as u64, read: r.get::<_, i64>(2)? as u64, written: r.get::<_, i64>(3)? as u64 },
+        ))
+    })?;
+    rows.collect()
+}
+
 /// The latest event saved.
 pub fn newest(conn: &Connection) -> rusqlite::Result<Option<f64>> {
     conn.query_row("SELECT max(last) FROM events", [], |r| r.get::<_, Option<f64>>(0)).optional().map(Option::flatten)
@@ -325,14 +385,18 @@ mod tests {
         let p = temp_db("rollup");
         let w = spawn_writer(open(&p).unwrap(), 0);
         for t in [600.0, 610.0, 650.0] {
-            w.tx.send(rec(t, "Claude Code", Op::Read, "/Users/x/p/a.rs")).unwrap();
+            w.tx.send(Msg::from(rec(t, "Claude Code", Op::Read, "/Users/x/p/a.rs"))).unwrap();
         }
-        w.tx.send(rec(700.0, "Claude Code", Op::Read, "/Users/x/p/a.rs")).unwrap(); // next minute
-        w.tx.send(rec(700.0, "Claude Code", Op::Write, "/Users/x/p/b.rs")).unwrap();
+        w.tx.send(Msg::from(rec(700.0, "Claude Code", Op::Read, "/Users/x/p/a.rs"))).unwrap(); // next minute
+        w.tx.send(Msg::from(rec(700.0, "Claude Code", Op::Write, "/Users/x/p/b.rs"))).unwrap();
         let mut s = rec(705.0, "python3", Op::Read, "/Users/x/.ssh/id_ed25519");
         s.sensitive = Some("ssh keys");
-        w.tx.send(s).unwrap();
-        w.tx.send(rec(706.0, "zsh", Op::Read, "/Users/x/.sshx")).unwrap(); // not under ~/.ssh
+        w.tx.send(s.into()).unwrap();
+        w.tx.send(Msg::from(rec(706.0, "zsh", Op::Read, "/Users/x/.sshx"))).unwrap(); // not under ~/.ssh
+        let c1 = Cost { cpu_us: 1_000, read: 10, written: 20 };
+        w.tx.send(Msg::Cost { epoch: 600.0, app: "Claude Code".into(), cost: c1 }).unwrap();
+        w.tx.send(Msg::Cost { epoch: 650.0, app: "Claude Code".into(), cost: c1 }).unwrap();
+        w.tx.send(Msg::Cost { epoch: 700.0, app: "Claude Code".into(), cost: c1 }).unwrap();
         assert_eq!(w.finish().unwrap(), 7);
 
         let c = open_read(&p).unwrap().unwrap();
@@ -354,9 +418,14 @@ mod tests {
 
         assert_eq!(apps(&c, 0.0).unwrap()[0], ("Claude Code".to_string(), 5));
         assert_eq!(oldest(&c).unwrap(), Some(600.0));
+        let all_costs = costs(&c, 0.0, None).unwrap();
+        assert_eq!(all_costs["Claude Code"], Cost { cpu_us: 3_000, read: 30, written: 60 });
+        assert_eq!(costs(&c, 660.0, Some("Claude Code")).unwrap()["Claude Code"].cpu_us, 1_000);
+        assert!(costs(&c, 0.0, Some("zsh")).unwrap().is_empty());
         drop(c);
 
         let c = open(&p).unwrap();
         assert_eq!(prune(&c, 1, 86400.0 + 660.0).unwrap(), 1, "only the minute-10 row goes");
+        assert_eq!(costs(&c, 0.0, None).unwrap()["Claude Code"].cpu_us, 1_000, "minute-10 costs go too");
     }
 }

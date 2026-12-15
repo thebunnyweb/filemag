@@ -17,6 +17,9 @@ keeps a week of history you can question or export for an LLM.
   private keys. Not flagged when the owner touches them (ssh reading its own keys is fine).
 - **Quiet by default:** Spotlight, Time Machine, library loads and each app's own data folder
   are hidden (`n` shows them).
+- **What it costs:** CPU and disk bytes per app, next to its file events, so "Claude Code
+  changed 37 files" comes with "and wrote 204 MB at 40% CPU". filemag's own overhead is in the
+  header.
 - **History:** `filemag top`, `filemag who ~/.ssh` and `filemag app claude` answer questions
   about the last 7 days.
 - **Export:** `filemag export --since 2h --copy` gives a Markdown report that starts with a
@@ -132,6 +135,8 @@ a pasted report.
 - **History** is a SQLite file at `~/Library/Application Support/filemag/history.db`, owned by
   you. It keeps one row per app, action, file and minute (with a count) for 7 days
   (`--keep DAYS`). It only holds what filemag shows, not the hidden noise.
+- **CPU and disk use** per app is sampled once a second from the kernel's per-process counters
+  and saved per minute alongside the events.
 - `--no-history` turns history off for a run. `sudo filemag uninstall --purge` deletes it.
 
 ## How the recorder keeps Full Disk Access without a paid Apple account
@@ -170,6 +175,8 @@ This removes the recorder, its certificate and its log, and keeps your history u
   may show under its own name until it does something.
 - **Write detection:** a WRITE means a file was opened for writing. `--exact-writes` counts only
   real changes, at about twice the eslogger CPU.
+- **CPU and disk per app** are sampled once a second, so a process that starts and exits between
+  two samples isn't counted. Disk bytes are what reached the disk, not cache hits.
 - **eslogger's CPU use** depends on how busy your Mac is. eslogger can't filter by process before
   formatting events.
 

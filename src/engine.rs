@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::event::{Event, Kind, Op};
 use crate::procs::{Attribution, ProcTable};
 use crate::rules;
+use crate::usage::{Cost, Sample};
 
 #[derive(Debug, Clone)]
 pub struct Shown {
@@ -28,6 +29,19 @@ pub enum Outcome {
     Skip,
     /// From filemag or eslogger themselves.
     Own,
+    /// A usage sample, credited to apps.
+    Usage(Tick),
+}
+
+/// One usage sample, credited to apps the same way file events are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tick {
+    /// Seconds the sample covers.
+    pub secs: f64,
+    /// Apps with any CPU or disk use, busiest first.
+    pub apps: Vec<(String, Cost)>,
+    /// filemag, eslogger and the recorder themselves.
+    pub own: Cost,
 }
 
 pub struct Engine {
@@ -132,6 +146,27 @@ impl Engine {
         }
         self.recent.insert(key, now);
         Outcome::Shown(shown)
+    }
+
+    /// Credit a usage sample's processes to apps. Apple's background
+    /// services are left out unless noise is shown, like their file events.
+    pub fn cost(&mut self, sample: &Sample) -> Tick {
+        let mut own = Cost::default();
+        let mut by_app: HashMap<String, Cost> = HashMap::new();
+        for (pid, c) in &sample.pids {
+            if self.ignore.contains(pid) {
+                own.add(c);
+                continue;
+            }
+            let attr = self.table.attribute(*pid);
+            if !self.show_all && rules::is_noise_app(&attr.app_exe, &attr.app) {
+                continue;
+            }
+            by_app.entry(attr.app).or_default().add(c);
+        }
+        let mut apps: Vec<_> = by_app.into_iter().collect();
+        apps.sort_by(|a, b| b.1.cpu_us.cmp(&a.1.cpu_us).then(b.1.disk().cmp(&a.1.disk())).then(a.0.cmp(&b.0)));
+        Tick { secs: sample.secs, apps, own }
     }
 
     /// Call every few seconds.

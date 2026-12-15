@@ -119,6 +119,16 @@ filemag --replay demo.jsonl --home /Users/you --speed 4</code></pre>
       <tr><td><kbd>?</kbd></td><td>help</td></tr>
       <tr><td><kbd>q</kbd></td><td>quit and print a summary</td></tr>
     </table>
+    <h3>What each app costs</h3>
+    <p>Next to its file events, every app shows what it used: <strong>cpu</strong> (now, as a
+      percentage of one core) and <strong>disk</strong> (bytes read and written since filemag
+      started). The app screen adds CPU time, read and written separately, and a minute of CPU as a
+      sparkline. The header shows filemag's own overhead (<code>cpu</code>, <code>eslogger</code>,
+      or <code>recorder</code>).</p>
+    <p>filemag reads each process's counters from the kernel once a second and credits them to
+      the same app as its file events, so <code>node</code> running under Claude Code counts as
+      Claude Code. Apple's background services are left out, as their file events are
+      (<kbd>n</kbd> shows them).</p>
     <h3>Filter syntax</h3>
     <p>Every term must match. Plain words match the app name, the process chain or the path.</p>
     <table>
@@ -137,14 +147,16 @@ filemag --replay demo.jsonl --home /Users/you --speed 4</code></pre>
     <pre class="cmd"><code>filemag top --since 1h            # busiest apps, folders, sensitive accesses
 filemag who ~/.ssh --since 7d     # every app that touched a folder or file
 filemag app claude --since 2h     # everything one app touched</code></pre>
+    <p><code>top</code> and <code>app</code> also show each app's CPU time and disk bytes for the
+      period.</p>
     <p>History lives in <code>~/Library/Application Support/filemag/history.db</code>: one row per
-      app, action, file and minute, with a count. It's kept for 7 days (<code>--keep DAYS</code>
+      app, action, file and minute, with a count, plus each app's CPU and disk use per minute. It's kept for 7 days (<code>--keep DAYS</code>
       changes that) and only holds what filemag shows, not the hidden noise.</p>
 
     <h2 id="export">Export for an LLM</h2>
     <pre class="cmd"><code>filemag export --app claude --since 2h --copy</code></pre>
     <p>That copies a Markdown report to your clipboard. It starts with a plain-English summary
-      (what each app changed, where, and anything sensitive), then tables of sensitive accesses,
+      (what each app changed, where, anything sensitive, and its CPU and disk use), then tables of sensitive accesses,
       changed files, apps, busy folders and every event, then a short note on how to read it.</p>
     <table>
       <tr><th>option</th><th>does</th></tr>
@@ -200,6 +212,8 @@ brew uninstall filemag</code></pre>
         entitlement.</li>
       <li><strong>Process tree:</strong> a process that started before filemag may show under its
         own name until it does something.</li>
+      <li><strong>CPU and disk</strong> are sampled once a second: a process that starts and exits
+        between two samples isn't counted. Disk bytes are what reached the disk, not cache hits.</li>
       <li><strong>Writes:</strong> a WRITE means a file was opened for writing.
         <code>--exact-writes</code> counts only real changes, at about twice the eslogger CPU.</li>
       <li><strong>CPU use</strong> depends on how busy your Mac is: eslogger can't filter by

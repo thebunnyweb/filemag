@@ -40,6 +40,12 @@ pub fn local_clock() -> String {
     clock(now.as_secs() as libc::time_t, now.subsec_millis())
 }
 
+/// Seconds since the epoch as local HH:MM:SS.mmm.
+pub fn local_clock_of_epoch(epoch: f64) -> String {
+    let e = epoch.max(0.0);
+    clock(e as libc::time_t, ((e.fract()) * 1000.0) as u32)
+}
+
 /// eslogger's UTC timestamp ("2026-12-13T02:54:48.655123Z") as local HH:MM:SS.mmm.
 pub fn local_clock_of(utc: &str) -> Option<String> {
     let (secs, ms) = parse_utc(utc)?;
@@ -178,6 +184,17 @@ extern "C" {
     fn mach_timebase_info(info: *mut Timebase) -> i32;
 }
 
+/// Mach time units to nanoseconds (they differ on Apple silicon).
+pub fn ticks_to_ns(ticks: u64) -> u64 {
+    static TB: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    let (numer, denom) = *TB.get_or_init(|| {
+        let mut tb = Timebase { numer: 1, denom: 1 };
+        unsafe { mach_timebase_info(&mut tb) };
+        (tb.numer, tb.denom.max(1))
+    });
+    (ticks as u128 * numer as u128 / denom as u128) as u64
+}
+
 /// (total CPU time in nanoseconds, resident memory in bytes) for a process.
 pub fn task_usage(pid: i32) -> Option<(u64, u64)> {
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
@@ -188,12 +205,37 @@ pub fn task_usage(pid: i32) -> Option<(u64, u64)> {
     if n != size {
         return None;
     }
-    // CPU times are in Mach time units (not nanoseconds on Apple silicon).
-    let mut tb = Timebase { numer: 1, denom: 1 };
-    unsafe { mach_timebase_info(&mut tb) };
-    let ticks = info.pti_total_user + info.pti_total_system;
-    let ns = (ticks as u128 * tb.numer as u128 / tb.denom.max(1) as u128) as u64;
-    Some((ns, info.pti_resident_size))
+    Some((ticks_to_ns(info.pti_total_user + info.pti_total_system), info.pti_resident_size))
+}
+
+/// A process's lifetime (CPU nanoseconds, disk bytes read, disk bytes written).
+/// Other users' processes need root.
+pub fn pid_rusage(pid: i32) -> Option<(u64, u64, u64)> {
+    let mut ri: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let r = unsafe {
+        libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, &mut ri as *mut _ as *mut libc::rusage_info_t)
+    };
+    if r != 0 {
+        return None;
+    }
+    // Like proc_taskinfo, these are Mach time units, not nanoseconds.
+    let cpu = ticks_to_ns(ri.ri_user_time + ri.ri_system_time);
+    Some((cpu, ri.ri_diskio_bytesread, ri.ri_diskio_byteswritten))
+}
+
+/// Every running process id.
+pub fn all_pids() -> Vec<i32> {
+    let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if n <= 0 {
+        return Vec::new();
+    }
+    // Room for processes that start between the two calls.
+    let mut buf = vec![0i32; n as usize + 64];
+    let bytes = (buf.len() * std::mem::size_of::<i32>()) as i32;
+    let got = unsafe { libc::proc_listallpids(buf.as_mut_ptr() as *mut libc::c_void, bytes) };
+    buf.truncate(got.max(0) as usize);
+    buf.retain(|p| *p > 0);
+    buf
 }
 
 /// Under sudo, hand files and folders filemag created back to the real user,

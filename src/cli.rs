@@ -12,6 +12,7 @@ use crate::event::Op;
 use crate::history::{self, Hit, Scope};
 use crate::output::{app_color, commas, fit, fit_left, op_color, shorten, Printer};
 use crate::sys;
+use crate::usage;
 
 pub const COMMANDS: &[&str] = &["top", "who", "app", "export"];
 
@@ -194,6 +195,7 @@ fn export(conn: &rusqlite::Connection, a: &Args, home: &str) -> Result<(), Strin
         home: home.to_string(),
         full_paths: a.full_paths,
         max_rows: if a.limit_set { a.limit } else { 500 },
+        costs: history::costs(conn, a.since, None).map_err(|e| e.to_string())?,
     };
     let text = render(&hits, fmt, &rep);
     let rows = hits.len();
@@ -321,15 +323,24 @@ fn top(conn: &rusqlite::Connection, a: &Args, p: &Printer) -> R {
     let mut apps: Vec<_> = apps.into_iter().collect();
     apps.sort_by(|x, y| y.1.ops.iter().sum::<u64>().cmp(&x.1.ops.iter().sum()).then(x.0.cmp(y.0)));
 
+    let costs = history::costs(conn, a.since, None)?;
+    let cost_head = if costs.is_empty() { String::new() } else { format!("{:>9}{:>10}{:>10}", "CPU", "disk read", "written") };
     o += &p.dim(&format!(
-        "\n{:<21}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>6}{:>7}{:>7}{:>5}\n",
+        "\n{:<21}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>6}{:>7}{:>7}{:>5}{cost_head}\n",
         "app", "total", "READ", "WRITE", "NEW", "MV", "DEL", "LINK", "LIST", "files", "⚠"
     ));
     for (name, r) in apps.iter().take(a.limit) {
         let n = |op: Op| commas(r.ops[op.index()]);
         let warn = if r.sensitive > 0 { p.red(&format!("{:>5}", commas(r.sensitive))) } else { format!("{:>5}", "") };
+        let cost = match (costs.is_empty(), costs.get(*name)) {
+            (true, _) => String::new(),
+            (false, None) => format!("{:>9}{:>10}{:>10}", "–", "–", "–"),
+            (false, Some(c)) => {
+                format!("{:>9}{:>10}{:>10}", usage::cpu_time(c.cpu_us), usage::bytes(c.read), usage::bytes(c.written))
+            }
+        };
         o += &format!(
-            "{}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>6}{:>7}{:>7}{warn}\n",
+            "{}{:>8}{:>8}{:>7}{:>6}{:>6}{:>6}{:>6}{:>7}{:>7}{warn}{cost}\n",
             p.paint(app_color(name), &pad(name, 21)),
             commas(r.ops.iter().sum()),
             n(Op::Read),
@@ -504,6 +515,17 @@ fn app(conn: &rusqlite::Connection, a: &Args, p: &Printer, query: &str) -> R {
             sys::short_when(last)
         ))
     );
+    if let Some(c) = history::costs(conn, a.since, Some(&name))?.get(&name) {
+        o += &format!(
+            "  {} {}  {} {}  {} {}\n",
+            p.dim("CPU"),
+            usage::cpu_time(c.cpu_us),
+            p.dim("disk read"),
+            usage::bytes(c.read),
+            p.dim("written"),
+            usage::bytes(c.written)
+        );
+    }
 
     // How it got there: the process chains, busiest first.
     let mut chains: HashMap<&str, (u64, u64)> = HashMap::new();

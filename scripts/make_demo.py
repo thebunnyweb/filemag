@@ -42,8 +42,35 @@ def stamp(t):
     return time.strftime("%Y-%m-%dT%H:%M:%S", g) + f".{int((t % 1) * 1e6):06d}Z"
 
 
+# CPU and disk per process, once a second, like filemag's sampler writes
+# them: [pid, cpu µs, bytes read, bytes written] since the last sample.
+usage_rng = random.Random(11)
+last_sample = [int(T0)]
+node_pid = [None]
+
+
+def usage_line(t):
+    r = usage_rng
+    pids = [
+        [500, r.randint(150_000, 450_000), r.randint(0, 200_000), r.randint(20_000, 600_000)],  # Claude Code
+        [600, r.randint(40_000, 160_000), r.randint(0, 80_000), r.randint(0, 120_000)],  # Cursor
+        [700, r.randint(20_000, 90_000), r.randint(200_000, 3_000_000), r.randint(0, 900_000)],  # Chrome
+        [750, r.randint(5_000, 30_000), 0, r.randint(0, 40_000)],  # Slack
+        [900, r.randint(50_000, 150_000), r.randint(500_000, 4_000_000), 0],  # Spotlight (hidden)
+    ]
+    if node_pid[0]:
+        pids.append([node_pid[0], r.randint(500_000, 950_000), r.randint(1_000_000, 8_000_000), r.randint(100_000, 2_000_000)])
+    if r.random() < 0.15:
+        pids.append([800, r.randint(1_000, 20_000), r.randint(0, 4_000), 0])  # python3.12
+    body = {"t": t, "secs": 1.0, "pids": pids}
+    return json.dumps({"filemag": {"usage": body}}, separators=(",", ":"))
+
+
 def emit(p, event, dt=0.05):
     now[0] += dt
+    while int(now[0]) > last_sample[0]:
+        last_sample[0] += 1
+        out.append(usage_line(float(last_sample[0])))
     seq[0] += 1
     out.append(json.dumps({"schema_version": 1, "time": stamp(now[0]), "process": p, "event": event, "seq_num": seq[0]}))
 
@@ -77,6 +104,8 @@ def spawn(parent, exe, args, platform=True):
     child = proc(pid[0], parent["audit_token"]["pid"], exe, platform=platform)
     emit(parent, {"fork": {"child": proc(pid[0], parent["audit_token"]["pid"], parent["executable"]["path"])}})
     emit(child, {"exec": {"target": child, "args": args, "cwd": f(PROJ)}})
+    if exe.endswith("/node"):
+        node_pid[0] = pid[0]
     return child
 
 

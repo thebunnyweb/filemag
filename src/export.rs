@@ -12,6 +12,7 @@ use crate::history::Hit;
 use crate::live::Row;
 use crate::output::{commas, fit_left, shorten};
 use crate::sys;
+use crate::usage::{self, Cost};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -45,6 +46,8 @@ pub struct Report {
     pub full_paths: bool,
     /// Most event rows in Markdown (the other formats have them all).
     pub max_rows: usize,
+    /// CPU and disk per app over the same period; empty if not recorded.
+    pub costs: HashMap<String, Cost>,
 }
 
 /// A live row as a hit, so the UI exports through the same code.
@@ -269,6 +272,14 @@ fn markdown(hits: &[&Hit], rep: &Report) -> String {
         if a.sensitive > 0 {
             did.push(format!("{} sensitive", commas(a.sensitive)));
         }
+        if let Some(c) = rep.costs.get(*name).filter(|c| !c.is_zero()) {
+            did.push(format!(
+                "CPU {}, disk read {}, wrote {}",
+                usage::cpu_time(c.cpu_us),
+                usage::bytes(c.read),
+                usage::bytes(c.written)
+            ));
+        }
         let _ = writeln!(o, "- **{}**: {} events; {}.", cell(name), commas(a.ops.iter().sum()), did.join("; "));
     }
     if apps.len() > 8 {
@@ -312,14 +323,22 @@ fn markdown(hits: &[&Hit], rep: &Report) -> String {
     }
 
     // ── Apps
-    o += "\n## Apps\n\n| app | events | READ | WRITE | NEW | MV | DEL | LINK | LIST | files | ⚠ | first | last |\n";
-    o += "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|\n";
+    let costs = !rep.costs.is_empty();
+    o += "\n## Apps\n\n| app | events | READ | WRITE | NEW | MV | DEL | LINK | LIST | files | ⚠ | first | last |";
+    o += if costs { " CPU | disk read | disk written |\n" } else { "\n" };
+    o += "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|";
+    o += if costs { "--:|--:|--:|\n" } else { "\n" };
     for (name, a) in &apps {
         let _ = write!(o, "| {} | {} |", cell(name), commas(a.ops.iter().sum()));
         for op in Op::ALL {
             let _ = write!(o, " {} |", commas(a.ops[op.index()]));
         }
-        let _ = writeln!(o, " {} | {} | {} | {} |", commas(a.files.len() as u64), commas(a.sensitive), when(a.first), when(a.last));
+        let _ = write!(o, " {} | {} | {} | {} |", commas(a.files.len() as u64), commas(a.sensitive), when(a.first), when(a.last));
+        if costs {
+            let c = rep.costs.get(*name).copied().unwrap_or_default();
+            let _ = write!(o, " {} | {} | {} |", usage::cpu_time(c.cpu_us), usage::bytes(c.read), usage::bytes(c.written));
+        }
+        o.push('\n');
     }
 
     // ── Folders
@@ -365,6 +384,8 @@ name), DEL (deleted), LINK (hard link), LIST (listed a folder).\n\
 - **count**: how many times the same app did the same thing to the same file in that period.\n\
 - **⚠**: a sensitive path (keys, tokens, keychains, browser profiles, mail, `.env`), not counting \
 the app that owns it.\n\
+- **CPU, disk read, disk written**: what the app's processes used over the whole period (CPU \
+time, bytes from and to disk), sampled once a second; not split per file.\n\
 - Times are local.\n";
     o
 }
@@ -396,7 +417,14 @@ mod tests {
     }
 
     fn rep() -> Report {
-        Report { scope: String::new(), range: "last 1h".into(), home: "/Users/me".into(), full_paths: false, max_rows: 500 }
+        Report {
+            scope: String::new(),
+            range: "last 1h".into(),
+            home: "/Users/me".into(),
+            full_paths: false,
+            max_rows: 500,
+            costs: HashMap::new(),
+        }
     }
 
     #[test]

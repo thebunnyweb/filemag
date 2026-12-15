@@ -96,7 +96,7 @@ filemag install / uninstall           # background recorder
 | M3 ✓ | History | SQLite store, App and Folder views, `top` / `who` / `app` CLI |
 | M4 ✓ | Export | Markdown / JSONL / CSV, LLM-ready summary at the top |
 | M5 ◐ | Release | LaunchDaemon + local self-signed cert install flow, Homebrew tap + automated releases (tag → universal binary → GitHub release → tap), README + GIF, MIT |
-| M6 | Cost per app | Disk bytes read/written and CPU % per app next to its file events, in the UI, history and exports; filemag's own overhead (filemag + eslogger CPU) in the header. Documented per-process stats only (`proc_pid_rusage`, `proc_pidinfo`), no private APIs, Intel and Apple silicon. Not a system CPU/GPU monitor (see M6 notes) |
+| M6 ◐ | Cost per app | Disk bytes read/written and CPU % per app next to its file events, in the UI, history and exports; filemag's own overhead (filemag + eslogger CPU) in the header. Documented per-process stats only (`proc_pid_rusage`, `proc_pidinfo`), no private APIs, Intel and Apple silicon. Not a system CPU/GPU monitor (see M6 notes) |
 | M7 | Guard (stretch) | Only if signing is solved without money (see §9) |
 | M8 | Linux | fanotify/eBPF collector |
 
@@ -104,17 +104,20 @@ filemag install / uninstall           # background recorder
 
 - **Disk bytes per app.** The recorder (root) reads each process's lifetime disk read/write
   counters and credits the change since the last sample to the same app that file events go to
-  (so `node` under Claude Code counts as Claude Code). Short-lived processes are read at their
-  exit event so their bytes aren't lost.
+  (so `node` under Claude Code counts as Claude Code). Built: a sampler thread writes one
+  `{"filemag":{"usage":…}}` line a second into the event stream (`src/usage.rs`), so recordings,
+  replays and the recorder's socket carry it. Known gap: a process that starts and exits between
+  two samples isn't counted (reading it at its exit event is a possible follow-up).
 - **CPU % per app.** From the same per-process sample (user + system time), summed per app, as a
   sparkline on the App screen and a column on the Overview.
 - **Overhead.** filemag's and eslogger's own CPU and memory in the header, so "low overhead" is
   measured on your Mac, not claimed.
-- **History and export.** Per-minute rollups gain `bytes_read`, `bytes_written` and `cpu_ms` per
-  app; `top` and `app` show them; the Markdown summary says "wrote 37 files, 120 MB, ~40% CPU
+- **History and export.** A `costs` table holds `cpu_us`, `bytes_read` and `bytes_written` per
+  app and minute; `top` and `app` show them; the Markdown summary says "wrote 37 files, 120 MB, ~40% CPU
   for 3 min".
-- **Sampling cost.** One pass over the processes once a second, only for processes the engine
-  already tracks. Target: under 1% extra CPU.
+- **Sampling cost.** One pass over every process once a second; only processes whose counters
+  changed are credited. Measured 0.6 ms a pass (0.06% of a core) as a normal user; target under
+  1% as root.
 - **Out of scope:** GPU (per-app numbers need private, version-fragile interfaces and aren't about
   files), system-wide CPU/memory/power dashboards, network. Activity Monitor and other tools do
   those; filemag stays about files.

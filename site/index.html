@@ -79,6 +79,11 @@
           <p>Top apps, per-app activity, hot folders and a live trace you can filter:
             <code>claude op:write,del ~/projects</code>. Pause, scroll, drill in.</p>
         </div>
+        <div class="card">
+          <h3>What it costs</h3>
+          <p>CPU and disk bytes per app, next to its file events: "changed 37 files" comes with
+            "wrote 204 MB at 40% CPU". filemag's own overhead is in the header.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -93,7 +98,7 @@
         </div>
         <pre class="cmd"><code>filemag export --app claude --since 2h --copy</code></pre>
         <ul class="ticks">
-          <li><strong>Summary first:</strong> what changed, where, and anything sensitive.</li>
+          <li><strong>Summary first:</strong> what changed, where, anything sensitive, and what it cost.</li>
           <li><strong>Your username stays out:</strong> home paths are written as <code>~/…</code>.</li>
           <li><strong>JSONL and CSV</strong> too, for scripts and spreadsheets.</li>
           <li>Or press <kbd>e</kbd> in the UI to export what's on screen.</li>
@@ -108,7 +113,8 @@
 - <span class="w">⚠ 4 sensitive accesses</span> by <span class="b">Claude Code</span>, <span class="b">python3.12</span>
 - <span class="b">Claude Code</span>: 243 events; read 17 files; changed 37
   files (wrote 36, created 24, renamed 24, deleted 12),
-  mostly in `~/projects/weather-app/src/ui`; 3 sensitive.
+  mostly in `~/projects/weather-app/src/ui`; 3 sensitive;
+  CPU 2m 30s, disk read 681 MB, wrote 204 MB.
 - <span class="b">Cursor</span>: 60 events; changed 8 files (wrote 24),
   mostly in `~/projects/weather-app`.
 - <span class="b">python3.12</span>: 5 events; changed 1 file, mostly in

@@ -8,11 +8,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::view::{app_style, pad, pad_left, panel, pill, st, DIM, FG, GREEN, READ_C, RED, SEL_BG, WRITE_C};
+use super::view::{app_style, pad, pad_left, panel, pill, sparkline, st, DIM, FG, GREEN, READ_C, RED, SEL_BG, WRITE_C, YEL};
 use super::{Shared, Ui};
 use crate::event::Op;
 use crate::live::folder_of;
 use crate::output::{commas, shorten};
+use crate::usage;
 
 fn is_read(op: Op) -> bool {
     matches!(op, Op::Read | Op::List)
@@ -47,6 +48,22 @@ pub fn app_view(f: &mut Frame, area: Rect, s: &Shared, ui: &mut Ui) {
     f.render_widget(block, procs);
     let w = inner.width as usize;
     let mut lines = vec![Line::from(Span::styled(name.to_string(), app_style(name).add_modifier(Modifier::BOLD)))];
+    // What it cost: CPU now and in total, disk, and a minute of CPU.
+    if let Some(c) = s.live.costs.get(*name) {
+        lines.push(Line::from(vec![
+            Span::styled("cpu ", st(DIM)),
+            Span::styled(format!("{:.0}%", c.cpu_now()), st(FG)),
+            Span::styled(format!(" now · {} total", usage::cpu_time(c.total.cpu_us)), st(DIM)),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("disk ", st(DIM)),
+            Span::styled(format!("read {}", usage::bytes(c.total.read)), st(READ_C)),
+            Span::styled(" · ", st(DIM)),
+            Span::styled(format!("wrote {}", usage::bytes(c.total.written)), st(WRITE_C)),
+        ]));
+        let spark: Vec<u32> = c.cpu.last(w.min(60)).collect();
+        lines.push(Line::from(sparkline(&spark, YEL)));
+    }
     for (via, (n, sens)) in chains.iter().take(inner.height as usize) {
         let mut spans = vec![
             Span::styled(pad(&format!("└ {via}"), w.saturating_sub(9)), st(FG)),

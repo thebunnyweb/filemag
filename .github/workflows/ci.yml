@@ -34,6 +34,10 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     continue-on-error: true
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # with pipefail, so tee doesn't hide a failure
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add clippy
@@ -45,11 +49,17 @@ jobs:
             target
           key: ci-linux-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked 2>&1 | tee test.log
       - run: cargo clippy --all-targets --release --locked -- -D warnings
       - name: Version flag
         run: target/release/filemag --version
       - name: Real file events (fanotify, needs root)
-        run: sudo -E env "PATH=$PATH" cargo test --release --locked -- --ignored --nocapture sees_file_events
+        run: |
+          bin=$(cargo test --release --locked --lib --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p')
+          sudo "$bin" --ignored --nocapture sees_file_events 2>&1 | tee -a test.log
       - name: Replay a recording
         run: target/release/filemag --replay tests/fixtures/sample.jsonl --plain --home /Users/you | tail -5
+      - name: Say what failed
+        if: failure()
+        run: |
+          grep -A3 -E 'panicked at|^error' test.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done

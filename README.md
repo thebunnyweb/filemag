@@ -69,7 +69,7 @@ both systems, with these differences:
 - **Events come from fanotify** (file reads, writes, creates, deletes, renames on every real
   filesystem) and the kernel's process connector (exec, fork, exit). No Full Disk Access step.
 - **A read or write shows up when the file is closed**, because that's when the kernel tells
-  which it was. A WRITE always means the file was opened for writing.
+  which it was. A file renamed or deleted straight after may show its new name or be missed. A WRITE always means the file was opened for writing.
 - **Apps are named by where they're installed** (`/usr/lib/firefox/…` is `firefox`,
   `/opt/google/chrome/…` is `chrome`), since Linux has no `.app` bundles. Commands in a
   terminal are named after the command, as on macOS.

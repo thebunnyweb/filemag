@@ -170,7 +170,12 @@ mod tests {
         assert!(proc_path(me).is_some());
         assert!(proc_ppid(me).unwrap_or(0) > 0);
         assert!(!proc_args(me).is_empty());
-        let (cpu, rss) = task_usage(me).expect("task info");
+        // Linux counts CPU time in 10 ms ticks, so work until one shows.
+        let start = std::time::Instant::now();
+        let (mut cpu, mut rss) = (0, 0);
+        while cpu == 0 && start.elapsed().as_secs() < 5 {
+            (cpu, rss) = task_usage(me).expect("task info");
+        }
         assert!(cpu > 0 && rss > 0);
         assert_eq!(local_clock().len(), 12);
     }

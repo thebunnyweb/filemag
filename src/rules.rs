@@ -78,6 +78,8 @@ pub fn linux_app(exe: &str) -> Option<&str> {
         "node_modules", "dbus-1.0", "polkit-1", "udisks2", "gvfs", "gnome-settings-daemon", "tracker3",
         "evolution-data-server", "xorg", "xdg-desktop-portal", "at-spi2-core", "bluetooth", "cups", "snapd",
         "apt", "dpkg", "git-core", "openssh", "ibus", "fwupd", "colord", "packagekit", "NetworkManager",
+        // Package managers' own folders in /opt: name what they run, not them.
+        "homebrew", "local", "bin", "conda", "miniconda3", "anaconda3", "miniforge3", "rocm", "cuda",
     ];
     const VENDORS: &[&str] = &["google", "microsoft", "brave.com", "jetbrains", "vivaldi"];
     for root in ["/opt/", "/snap/", "/usr/lib/", "/usr/lib64/", "/usr/share/", "/usr/local/lib/"] {
@@ -579,6 +581,8 @@ mod tests {
         assert_eq!(linux_app("/usr/lib/systemd/systemd-journald"), None);
         assert_eq!(linux_app("/usr/lib/python3/dist-packages/x"), None);
         assert_eq!(linux_app("/usr/bin/git"), None);
+        assert_eq!(linux_app("/opt/homebrew/bin/python3.12"), None);
+        assert_eq!(linux_app("/opt/miniconda3/bin/python3"), None);
         assert!(is_noise_app("/usr/lib/systemd/systemd-udevd", "systemd-udevd"));
         assert!(!is_noise_app("/usr/libexec/gnome-terminal-server", "gnome-terminal-server"));
         assert_eq!(sensitive("/etc/shadow", "/home/x"), Some("password hashes"));

@@ -22,6 +22,7 @@ use std::io::BufRead;
 use std::os::fd::RawFd;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -39,7 +40,14 @@ const SKIP_FS: &[&str] = &[
 struct Proc {
     ppid: i32,
     exe: String,
+    /// When it exited. Its last file events are read by another thread and may
+    /// come later, so it's remembered for a while.
+    dead: Option<Instant>,
 }
+
+/// How long an exited process is remembered, and how many before a cleanup.
+const KEEP_DEAD: Duration = Duration::from_secs(10);
+const CLEAN_ABOVE: usize = 4096;
 
 type Procs = Arc<Mutex<HashMap<i32, Proc>>>;
 
@@ -206,7 +214,7 @@ fn proc_of(procs: &Procs, pid: i32) -> Proc {
     if let Some(p) = t.get(&pid) {
         return p.clone();
     }
-    let p = Proc { ppid: sys::proc_ppid(pid).unwrap_or(0), exe: sys::proc_path(pid).unwrap_or_default() };
+    let p = Proc { ppid: sys::proc_ppid(pid).unwrap_or(0), exe: sys::proc_path(pid).unwrap_or_default(), dead: None };
     if !p.exe.is_empty() {
         t.insert(pid, p.clone());
     }
@@ -219,7 +227,7 @@ fn line(procs: &Procs, pid: i32, event: Value) -> String {
 }
 
 pub fn file_line(pid: i32, exe: &str, ppid: i32, event: Value) -> String {
-    json!({ "time": utc_now(), "process": proc_json(pid, &Proc { ppid, exe: exe.into() }), "event": event }).to_string()
+    json!({ "time": utc_now(), "process": proc_json(pid, &Proc { ppid, exe: exe.into(), dead: None }), "event": event }).to_string()
 }
 
 fn new_path(dir: &str, name: &str) -> Value {
@@ -495,7 +503,7 @@ fn read_procs(sock: RawFd, tx: SyncSender<String>, procs: Procs) {
             PROC_EVENT_FORK if d[2] == d[3] && d[1] != me => {
                 let (parent, child) = (d[1], d[2]);
                 let p = proc_of(&procs, parent);
-                let c = Proc { ppid: parent, exe: p.exe.clone() };
+                let c = Proc { ppid: parent, exe: p.exe.clone(), dead: None };
                 procs.lock().unwrap_or_else(|e| e.into_inner()).insert(child, c.clone());
                 Some(line(&procs, parent, json!({ "fork": { "child": proc_json(child, &c) } })))
             }
@@ -503,9 +511,10 @@ fn read_procs(sock: RawFd, tx: SyncSender<String>, procs: Procs) {
             PROC_EVENT_EXEC if d[0] == d[1] => {
                 let pid = d[0];
                 let old = proc_of(&procs, pid);
-                let exe = sys::proc_path(pid).unwrap_or_default();
+                // Already gone: its parent's name is better than none.
+                let exe = sys::proc_path(pid).unwrap_or_else(|| old.exe.clone());
                 let ppid = sys::proc_ppid(pid).unwrap_or(old.ppid);
-                let target = Proc { ppid, exe };
+                let target = Proc { ppid, exe, dead: None };
                 procs.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, target.clone());
                 let args = sys::proc_args(pid);
                 let cwd = sys::proc_cwd(pid).unwrap_or_default();
@@ -520,7 +529,13 @@ fn read_procs(sock: RawFd, tx: SyncSender<String>, procs: Procs) {
             PROC_EVENT_EXIT if d[0] == d[1] => {
                 let pid = d[0];
                 let s = line(&procs, pid, json!({ "exit": { "stat": d[2] } }));
-                procs.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+                let mut t = procs.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(p) = t.get_mut(&pid) {
+                    p.dead = Some(Instant::now());
+                }
+                if t.len() > CLEAN_ABOVE {
+                    t.retain(|_, p| p.dead.is_none_or(|d| d.elapsed() < KEEP_DEAD));
+                }
                 Some(s)
             }
             _ => None,
@@ -595,9 +610,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.txt");
         let b = dir.join("b.txt");
-        // A child process does the work: the collector skips its own pid.
+        // A child process does the work: the collector skips its own pid. The pauses
+        // matter: an event's path is looked up when it's read, so a file renamed
+        // right away shows its new name.
         let script = format!(
-            "echo hi > {a}; cat {a} > /dev/null; mv {a} {b}; rm {b}",
+            "echo hi > {a}; sleep 0.2; cat {a} > /dev/null; sleep 0.2; mv {a} {b}; sleep 0.2; rm {b}",
             a = a.display(),
             b = b.display()
         );

@@ -13,7 +13,7 @@ scripts/release.sh 0.2.0
             ├─ build    test + clippy, universal binary (arm64 + x86_64), tarball + sha256
             ├─ publish  GitHub release, notes from CHANGELOG.md
             ├─ tap      renders packaging/homebrew/filemag.rb.in → thebunnyweb/homebrew-tap
-            └─ verify   brew install thebunnyweb/tap/filemag && brew test filemag
+            └─ verify   brew trust --tap + brew install thebunnyweb/tap/filemag + brew test
 ```
 
 Users then get it with `brew upgrade filemag`.

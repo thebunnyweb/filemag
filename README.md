@@ -34,10 +34,12 @@ Website and guide: **[thebunnyweb.github.io/filemag](https://thebunnyweb.github.
 You need macOS 13 or later.
 
 ```bash
+brew trust --tap thebunnyweb/tap
 brew install thebunnyweb/tap/filemag
 ```
 
-It's one universal binary for Apple silicon and Intel, built by GitHub Actions from the tagged
+Homebrew 7 and later only install from taps you trust, which is what the first line does
+(older versions don't have `brew trust`: skip it). It's one universal binary for Apple silicon and Intel, built by GitHub Actions from the tagged
 source. Upgrade with `brew upgrade filemag`, then run `sudo filemag install` again if you use the
 background recorder.
 

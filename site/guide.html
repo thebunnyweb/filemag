@@ -47,7 +47,10 @@
 
     <h2 id="install">Install</h2>
     <p>You need macOS 13 (Ventura) or later, on Apple silicon or Intel.</p>
-    <pre class="cmd"><code>brew install thebunnyweb/tap/filemag</code></pre>
+    <pre class="cmd"><code>brew trust --tap thebunnyweb/tap
+brew install thebunnyweb/tap/filemag</code></pre>
+    <p>Homebrew 7 and later only install from taps you trust; the first line does that once.
+      Older versions don't have <code>brew trust</code>: skip it.</p>
     <p>That's one universal binary, built by GitHub Actions from the tagged source. To update:</p>
     <pre class="cmd"><code>brew upgrade filemag</code></pre>
     <p>If you use the <a href="#recorder">background recorder</a>, run <code>sudo filemag install</code>

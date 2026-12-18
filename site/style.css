@@ -90,7 +90,7 @@ img { max-width: 100%; height: auto; display: block; }
   padding: 12px 12px 12px 18px; font: 15px var(--mono); max-width: 100%;
 }
 .install .p { color: var(--dim); user-select: none; }
-.install code { white-space: nowrap; overflow-x: auto; color: #eee; }
+.install code { white-space: pre; overflow-x: auto; color: #eee; }
 .copy {
   font: 13px var(--sans); color: var(--text); background: var(--bg-3);
   border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer;

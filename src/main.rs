@@ -210,6 +210,8 @@ fn parse_args(argv: Vec<String>) -> Result<Opts, String> {
 }
 
 fn main() {
+    // `filemag top | head` should just stop, not panic on a closed pipe.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().is_some_and(|c| filemag::cli::COMMANDS.contains(&c.as_str())) {
         if let Err(e) = filemag::cli::run(&argv) {

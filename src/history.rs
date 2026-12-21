@@ -19,7 +19,15 @@ use crate::usage::Cost;
 pub const DEFAULT_KEEP_DAYS: u64 = 7;
 const FLUSH_EVERY: Duration = Duration::from_secs(2);
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// Unused space below this isn't worth rewriting the file for.
+const SLIM_ABOVE: i64 = 1024 * 1024;
 
+/// The write-ahead log is cut back to this after it's been larger.
+const WAL_LIMIT: i64 = 4 * 1024 * 1024;
+
+// No indexes besides the primary key: every query has a time range, which the key
+// covers. On a real week (378,000 rows) indexes on path and app took 101 of 158 MB
+// and no query needed them.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS events (
     minute    INTEGER NOT NULL,  -- unix time / 60
@@ -35,8 +43,6 @@ CREATE TABLE IF NOT EXISTS events (
     last      REAL    NOT NULL,
     PRIMARY KEY (minute, app, op, path)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS events_path ON events (path);
-CREATE INDEX IF NOT EXISTS events_app ON events (app, minute);
 CREATE TABLE IF NOT EXISTS costs (
     minute        INTEGER NOT NULL,  -- unix time / 60
     app           TEXT    NOT NULL,
@@ -106,6 +112,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     // WAL: the CLI can read while a live run writes.
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "journal_size_limit", WAL_LIMIT)?;
     conn.execute_batch(SCHEMA)?;
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '1')", [])?;
     Ok(conn)
@@ -159,6 +166,8 @@ fn write_loop(mut conn: Connection, rx: Receiver<Msg>, keep_days: u64) -> rusqli
     let mut stored = 0u64;
     let mut last_flush = Instant::now();
     let mut last_prune: Option<Instant> = None;
+    // Only saves space, so a failure (say, another filemag is busy) waits for next time.
+    let _ = slim(&conn);
     loop {
         let msg = rx.recv_timeout(FLUSH_EVERY);
         match msg {
@@ -246,6 +255,21 @@ pub fn prune(conn: &Connection, keep_days: u64, now: f64) -> rusqlite::Result<us
     let cutoff = ((now - keep_days as f64 * 86400.0) / 60.0).floor() as i64;
     conn.execute("DELETE FROM costs WHERE minute < ?1", [cutoff])?;
     conn.execute("DELETE FROM events WHERE minute < ?1", [cutoff])
+}
+
+/// Drop the indexes 0.1.0 made, and give the space back once a quarter of a
+/// sizeable file is unused. Returns whether the file was rewritten.
+pub fn slim(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.execute_batch("DROP INDEX IF EXISTS events_path; DROP INDEX IF EXISTS events_app;")?;
+    let n = |pragma: &str| conn.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get::<_, i64>(0));
+    let (free, pages, size) = (n("freelist_count")?, n("page_count")?, n("page_size")?);
+    if free * size < SLIM_ABOVE || free * 4 < pages {
+        return Ok(false);
+    }
+    conn.execute_batch("VACUUM")?;
+    // The rewrite goes through the write-ahead log: move it into the file and empty the log.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(true)
 }
 
 // ───────────────────────────── Queries ─────────────────────────────
@@ -432,5 +456,32 @@ mod tests {
         let c = open(&p).unwrap();
         assert_eq!(prune(&c, 1, 86400.0 + 660.0).unwrap(), 1, "only the minute-10 row goes");
         assert_eq!(costs(&c, 0.0, None).unwrap()["Claude Code"].cpu_us, 1_000, "minute-10 costs go too");
+    }
+
+    #[test]
+    fn drops_old_indexes_and_shrinks() {
+        let p = temp_db("slim");
+        let c = open(&p).unwrap();
+        // A history as 0.1.0 left it.
+        c.execute_batch(
+            "CREATE INDEX events_path ON events (path);
+             CREATE INDEX events_app ON events (app, minute);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+             INSERT INTO events (minute, app, op, path, count, first, last)
+             SELECT i, 'git', 'READ', '/Users/x/projects/some/fairly/long/folder/name/file-' || i, 1, i * 60, i * 60 FROM n;
+             PRAGMA wal_checkpoint(TRUNCATE);",
+        )
+        .unwrap();
+        let size = || std::fs::metadata(&p).unwrap().len();
+        let before = size();
+        let hits_before = hits(&c, &Scope { app: Some("git".into()), ..Default::default() }).unwrap().len();
+        assert!(slim(&c).unwrap(), "rewritten once");
+        assert!(size() * 3 < before * 2, "{before} -> {}", size());
+        let left: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name LIKE 'events_%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(hits(&c, &Scope { app: Some("git".into()), ..Default::default() }).unwrap().len(), hits_before);
+        assert!(!slim(&c).unwrap(), "nothing to do the second time");
+        drop(c);
+        let _ = std::fs::remove_file(&p);
     }
 }

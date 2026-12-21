@@ -346,6 +346,10 @@ fn run_daemon(o: Opts) -> Result<(), String> {
     if live && !sys::is_root() {
         return Err("the daemon needs root (it's started by launchd after sudo filemag install)".into());
     }
+    #[cfg(target_os = "macos")]
+    if live {
+        filemag::install::cap_log();
+    }
     let mut engine = Engine::new(ProcTable::new(live), home.clone(), false);
     for (id, app) in sys::installed_app_ids() {
         engine.table.add_app_id(&id, &app);

@@ -5,6 +5,14 @@ releases, and the release workflow uses that section as the GitHub release notes
 
 ## [Unreleased]
 
+- History takes about a third of the space (158 MB down to 57 MB for a busy week): two
+  indexes no query needed are gone. Existing history shrinks by itself the first time the
+  new version records.
+- The recorder's log (`/var/log/filemag.log`) is kept under about 1 MB. It used to grow without
+  limit while the recorder waited for Full Disk Access.
+- `filemag top | head` no longer ends with a "Broken pipe" error.
+- Install docs: `brew trust --tap thebunnyweb/tap`, which Homebrew 7 needs.
+
 ## [0.1.0] - 2026-12-14
 
 First release.

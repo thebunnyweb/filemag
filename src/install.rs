@@ -369,6 +369,49 @@ pub fn uninstall(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The recorder's log is cut back to its last lines once it passes the first size.
+const LOG_MAX: u64 = 1024 * 1024;
+const LOG_KEEP: u64 = 128 * 1024;
+
+/// Keep the log small: without Full Disk Access the recorder fails, and logs it,
+/// every 30 seconds. Called when the recorder starts, before anything else writes.
+/// Does nothing unless our stderr is the log (launchd set it up).
+pub fn cap_log() {
+    use std::os::unix::fs::MetadataExt;
+    let mut err: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(2, &mut err) } != 0 {
+        return;
+    }
+    if !std::fs::metadata(LOG).is_ok_and(|m| m.ino() == err.st_ino && m.dev() == err.st_dev as u64) {
+        return;
+    }
+    // Append mode, so writes after the cut land at the new end of the file.
+    unsafe {
+        let flags = libc::fcntl(2, libc::F_GETFL);
+        libc::fcntl(2, libc::F_SETFL, flags | libc::O_APPEND);
+    }
+    let _ = trim_file(Path::new(LOG), LOG_MAX, LOG_KEEP);
+}
+
+/// If `path` is over `max` bytes, keep only whole lines from its last `keep`.
+/// The same file is rewritten in place, since another process has it open.
+fn trim_file(path: &Path, max: u64, keep: u64) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let len = f.metadata()?.len();
+    if len <= max {
+        return Ok(false);
+    }
+    f.seek(SeekFrom::Start(len.saturating_sub(keep)))?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail)?;
+    let start = tail.iter().position(|&b| b == b'\n').map_or(0, |i| i + 1);
+    f.set_len(0)?;
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&tail[start..])?;
+    Ok(true)
+}
+
 fn last_log_lines(n: usize) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(LOG) else { return Vec::new() };
     let lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -468,6 +511,22 @@ mod tests {
         println!("{req}");
         assert_eq!(search_list(), before, "the keychain search list changed");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_keeps_its_last_lines() {
+        use std::io::Write;
+        let p = std::env::temp_dir().join(format!("filemag-log-{}", std::process::id()));
+        let lines: String = (0..1000).map(|i| format!("line {i:04}\n")).collect();
+        std::fs::write(&p, &lines).unwrap();
+        // Another handle in append mode, like the recorder's stderr.
+        let mut open = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        assert!(!trim_file(&p, 10_000, 95).unwrap(), "exactly the limit is fine");
+        assert!(trim_file(&p, 9_999, 95).unwrap());
+        writeln!(open, "after").unwrap();
+        let got = std::fs::read_to_string(&p).unwrap();
+        assert!(got.starts_with("line 0991\n") && got.ends_with("line 0999\nafter\n"), "{got}");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

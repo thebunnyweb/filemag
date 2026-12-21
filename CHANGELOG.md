@@ -5,6 +5,8 @@ releases, and the release workflow uses that section as the GitHub release notes
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 - History takes about a third of the space (158 MB down to 57 MB for a busy week): two
   indexes no query needed are gone. Existing history shrinks by itself the first time the
   new version records.
